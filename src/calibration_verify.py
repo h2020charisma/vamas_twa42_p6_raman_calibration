@@ -10,12 +10,11 @@ from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 import warnings
 import traceback
-import pickle
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible,
-    get_config_units, init_logging
+    get_config_units, init_logging,
+    load_ycalibration_models, trim_sample, calibrate_sample
     )
-import glob
 from pathlib import Path
 
 
@@ -140,13 +139,7 @@ for key in upstream["spectracal_*"].keys():
         calmodel = CalibrationModel.from_file(os.path.join(folder_path, modelfile))
 
         if mode == "xy":
-            pattern = os.path.join(folder_path_ycal, f"ycalmodel_{laser_wl}_{optical_path}_*.pkl")
-            pkl_files = glob.glob(pattern)
-            ycalmodels = []
-            for pkl_file in pkl_files:
-                logger.debug(pkl_file)
-                with open(pkl_file, "rb") as f:
-                    ycalmodels.append(pickle.load(f))
+            ycalmodels = load_ycalibration_models(laser_wl, optical_path, folder_path_ycal)
             logger.debug(f"[{key}] Number of relative intensity calibration models: {len(ycalmodels)}")
             if len(ycalmodels) == 0:
                 continue
@@ -184,25 +177,12 @@ for key in upstream["spectracal_*"].keys():
                 spe = average_spe(op_data, tag)
                 if spe is None:
                     continue
-                if tag in ["S0N", "S0B", "Sil","S1N","S0P"]:
-                    spe = spe.trim_axes(method='x-axis', boundaries=(520.45-100, 520.45 + 100))
-                else:
-                    spe = spe.trim_axes(method='x-axis', boundaries=boundaries)
+                spe = trim_sample(spe, tag, boundaries)
 
                 logger.debug(f"{entry} {laser_wl} {optical_path} {tag} spe.y_noise_MAD() {spe.y_noise_MAD()}")
-                # remove pedestal
-                spe.y = spe.y - np.min(spe.y)
-                # remove baseline
-                spe = spe.subtract_baseline_rc1_snip(niter=40)
-                # x calibration
-                spe_xcalibrated = calmodel.apply_calibration_x(spe)
-                # y calibration
-                if ycalmodels is None:
-                    spe_calibrated = spe_xcalibrated
-                else:
-                    ycalmodel = ycalmodels[0]
-                    spe_xcalibrated = spe_xcalibrated.trim_axes(method="x-axis", boundaries=ycalmodel.ref.raman_shift)
-                    spe_calibrated = ycalmodel.process(spe_xcalibrated)
+                # baseline, x calibration, y calibration
+                spe, spe_xcalibrated, spe_calibrated = calibrate_sample(
+                    spe, calmodel, None if ycalmodels is None else ycalmodels[0])
 
                 spe_resampled = spe.resample_spline_filter(
                     x_range=boundaries, xnew_bins=bins, spline=spline)

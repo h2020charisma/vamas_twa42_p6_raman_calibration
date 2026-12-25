@@ -26,6 +26,7 @@ SRC = ROOT / "src"
 sys.path[:0] = [str(SRC), str(ROOT / "tests")]
 
 import twinning_utils  # noqa: E402
+import utils  # noqa: E402
 from test_twinning import POWERS, TARGET_CF, make_frame  # noqa: E402
 
 PIPELINE = SRC / "pipeline.twinning.yaml"
@@ -211,8 +212,23 @@ def test_band_outside_the_certified_range_is_refused(run_stage):
 def test_missing_ycalibration_is_reported(run_stage):
     product = run_stage(POWERS, mode="xy", ycalmodels=False)
     (row,) = pd.read_csv(product["results"]).to_dict("records")
-    assert row["verdict"] == "not_twinable"
+    assert row["verdict"] == "skipped"
     assert "no y-calibration model" in row["reason"]
+
+
+@pytest.mark.parametrize("tag, lo, hi", [("TiPS_Ti", 300, 2000), ("S0N", 420.45, 620.45)])
+def test_shared_calibration_steps(tag, lo, hi):
+    """calibrate_sample is what calibration_verify.py and twinning.py both run."""
+    cert = YCalibrationCertificate.load(532, CERT)
+    ycalmodel = YCalibrationComponent(532, Spectrum(x=X, y=cert.Y(X)), cert)
+    raw = Spectrum(x=X, y=50 + X / 100 + 1000 * np.exp(-(((X - 520) / 8) ** 2)))
+    before = raw.y.copy()
+    prepared, xcal, calibrated = utils.calibrate_sample(
+        utils.trim_sample(raw, tag, (300, 2000)), _IdentityCalmodel(), ycalmodel)
+    assert np.array_equal(raw.y, before), "the input spectrum must not change"
+    assert prepared.x[[0, -1]] == pytest.approx([lo, hi], abs=3)
+    assert abs(np.median(prepared.y)) < 5 and prepared.y.max() > 900
+    assert np.array_equal(calibrated.y, ycalmodel.process(xcal).y)
 
 
 @pytest.mark.parametrize("mode", ["x", "xy"])

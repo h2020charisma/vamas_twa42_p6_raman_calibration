@@ -1,6 +1,8 @@
 import pandas as pd
+import glob
 import os.path
 import json
+import pickle
 from ramanchada2.spectrum import Spectrum
 import matplotlib.pyplot as plt 
 import numpy as np
@@ -405,6 +407,50 @@ def load_calibration_model(laser_wl, optical_path, calmodel_path):
             return CalibrationModel.from_file(
                 os.path.join(calmodel_path, modelfile))
     return None
+
+
+def load_ycalibration_models(laser_wl, optical_path, ycalmodel_path):
+    """Models saved by spectraframe_ycalibrate.py; the pipeline uses the first one."""
+    pattern = os.path.join(ycalmodel_path, f"ycalmodel_{laser_wl}_{optical_path}_*.pkl")
+    pkl_files = glob.glob(pattern)
+    ycalmodels = []
+    for pkl_file in pkl_files:
+        logger.debug(pkl_file)
+        with open(pkl_file, "rb") as f:
+            ycalmodels.append(pickle.load(f))
+    return ycalmodels
+
+
+def trim_sample(spe, tag, boundaries):
+    """Spectral range used for a sample: around the Si peak, otherwise boundaries."""
+    if tag in ["S0N", "S0B", "Sil","S1N","S0P"]:
+        return spe.trim_axes(method='x-axis', boundaries=(520.45-100, 520.45 + 100))
+    else:
+        return spe.trim_axes(method='x-axis', boundaries=boundaries)
+
+
+def calibrate_sample(spe, calmodel, ycalmodel=None, spe_units="cm-1"):
+    """Baseline, x-calibration and (with ycalmodel) y-calibration of a trimmed spectrum.
+
+    Shared by calibration_verify.py and twinning.py. Modifies spe.y.
+
+    Returns:
+        (baseline subtracted, x-calibrated, calibrated) spectra; the last two are
+        the same if there is no ycalmodel.
+    """
+    # remove pedestal
+    spe.y = spe.y - np.min(spe.y)
+    # remove baseline
+    spe = spe.subtract_baseline_rc1_snip(niter=40)
+    # x calibration
+    spe_xcalibrated = calmodel.apply_calibration_x(spe, spe_units=spe_units)
+    # y calibration
+    if ycalmodel is None:
+        spe_calibrated = spe_xcalibrated
+    else:
+        spe_xcalibrated = spe_xcalibrated.trim_axes(method="x-axis", boundaries=ycalmodel.ref.raman_shift)
+        spe_calibrated = ycalmodel.process(spe_xcalibrated)
+    return spe, spe_xcalibrated, spe_calibrated
 
 
 def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):

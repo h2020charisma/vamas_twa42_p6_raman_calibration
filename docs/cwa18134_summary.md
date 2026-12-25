@@ -99,8 +99,9 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
 - Per configured reference participant (`twinning_reference_key`) ×
   twinned participant, per laser wavelength / optical path, it: selects the
   background-subtracted TiPS rows (sample tag `tips_sample_tag`), applies the
-  x-cal model (`calmodel.apply_calibration_x`) and, in mode `xy`, the y-cal model
-  (the same certificate on both instruments if possible), averages replicates, aligns
+  x-cal and, in mode `xy`, the y-cal models saved by the calibration tasks with the
+  code `calibration_verify.py` uses (`utils.trim_sample`, `utils.calibrate_sample`:
+  pedestal, baseline, x, trim to the certified range, y), averages replicates, aligns
   the two frames on paired laser powers, then normalizes (power + integration
   time), removes the baseline (snip), fits the TiO₂ RRB
   (`twinning_rrb`, 144 cm⁻¹; `twinning_rrb_ycal`, 638 cm⁻¹ in mode `xy`), regresses vs power and computes

@@ -15,15 +15,13 @@ laser-power regression, CF = S_RIR / S_RIT) with:
 - the corrected-points verification overlay (section 6.5(a)).
 
 CWA 18134 §6 requires both instruments to be x- and y-calibrated (CWA 18133)
-first; apply_ycalibration() does the y part. The CF alone is a single scalar and
+first; prepare_key_groups() does so with the models and the code of the
+calibration pipeline (utils.calibrate_sample). The CF alone is a single scalar and
 cannot compensate a wavenumber-dependent difference in spectral response.
 """
 
 import functools
-import glob
 import logging
-import os
-import pickle
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -32,7 +30,8 @@ from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.protocols.twinning import TwinningComponent
 from sklearn.linear_model import LinearRegression
 
-from utils import load_calibration_model, parse_numeric_value
+from utils import (calibrate_sample, get_config_units, load_calibration_model,
+                   load_ycalibration_models, parse_numeric_value, trim_sample)
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +56,7 @@ STATUS_NO_TIPS = "no_tips_rows"
 STATUS_NO_BACKGROUND_SUBTRACTED = "no_background_subtracted_rows"
 STATUS_ALL_OVEREXPOSED = "all_overexposed"
 STATUS_NO_CALMODEL = "no_x_calmodel"
+STATUS_NO_YCALMODEL = "no_y_calmodel"
 STATUS_MISSING_MW = "missing_power_meter_values"
 STATUS_INSUFFICIENT = "insufficient_powers"
 STATUS_CALIBRATION_FAILED = "calibration_failed"
@@ -238,8 +238,9 @@ def _read_templates(h5_path):
     return pd.read_hdf(h5_path, key="templates_read")
 
 
-def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, min_powers=5):
-    """Per (laser_wl, optical_path) x-calibrated TiPS SpectraFrames for one participant.
+def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, min_powers=5,
+                       ycalmodels_dir=None, boundaries=(50, 2000)):
+    """Per (laser_wl, optical_path) calibrated TiPS SpectraFrames for one participant.
 
     Args:
         key: participant key (used as SpectraFrame provider).
@@ -248,6 +249,9 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         cfg: loaded config_pipeline json (for per-sample units).
         tips_tag: sample tag, case-insensitive (TiPS, or any sample to harmonize).
         min_powers: minimum distinct laser power levels for an ok group.
+        ycalmodels_dir: spectracaly ycalmodels folder; None to calibrate x only. The
+            certificate used is recorded in the ycal_certificate column.
+        boundaries: spectral range, cm-1 (samples with a Si tag: see trim_sample).
 
     Returns:
         dict[(laser_wl, optical_path)] -> (SpectraFrame | None, status, reason)
@@ -259,9 +263,8 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
     if tips.empty:
         return groups
 
-    units = cfg.get("templates", {}).get(key, {}).get("units", {})
-    default_units = units.get("ti", "cm-1") if str(tips_tag).lower().startswith("tips") else "cm-1"
-    spe_units = units.get(str(tips_tag).lower(), default_units)
+    spe_units = get_config_units(
+        cfg, key, tag="ti" if str(tips_tag).lower().startswith("tips") else str(tips_tag).lower())
 
     for (laser_wl, optical_path), rows in tips.groupby(
         ["laser_wl", "optical_path"], dropna=False
@@ -288,22 +291,33 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
                 None, STATUS_NO_CALMODEL, f"no x-cal model for {entry_id}")
             continue
 
+        ycalmodel = None
+        if ycalmodels_dir is not None:
+            ycalmodels = load_ycalibration_models(laser_wl, optical_path, ycalmodels_dir)
+            if len(ycalmodels) == 0:
+                groups[(laser_wl, optical_path)] = (
+                    None, STATUS_NO_YCALMODEL, f"no y-calibration model for {entry_id} (CWA §6)")
+                continue
+            ycalmodel = ycalmodels[0]
+
         failed = 0
         calibrated = []
         for spe in kept["spectrum"]:
             try:
-                calibrated.append(calmodel.apply_calibration_x(spe, spe_units=spe_units))
+                calibrated.append(calibrate_sample(
+                    trim_sample(spe, tips_tag, boundaries), calmodel, ycalmodel, spe_units)[-1])
             except Exception:
                 calibrated.append(None)
                 failed += 1
         if failed == len(calibrated):
             groups[(laser_wl, optical_path)] = (
-                None, STATUS_CALIBRATION_FAILED, f"x-cal failed for all {failed} spectra")
+                None, STATUS_CALIBRATION_FAILED, f"calibration failed for all {failed} spectra")
             continue
         if failed:
-            log.warning(f"{entry_id}: x-cal failed for {failed} TiPS spectra, dropping them")
+            log.warning(f"{entry_id}: calibration failed for {failed} {tips_tag} spectra, dropping them")
             kept = kept.loc[[spe is not None for spe in calibrated]]
-            kept = kept.assign(spectrum=[spe for spe in calibrated if spe is not None])
+        kept = kept.assign(spectrum=[spe for spe in calibrated if spe is not None],
+                           ycal_certificate=None if ycalmodel is None else ycalmodel.ref.id)
 
         frame, reason = build_twin_spectra_frame(kept, key, cfg)
         if frame is None:
@@ -317,53 +331,6 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
             continue
         groups[(laser_wl, optical_path)] = (frame, STATUS_OK, "")
     return groups
-
-
-def load_ycalibrations(ycalmodels_dir, laser_wl, optical_path):
-    """{certificate id: YCalibrationComponent} saved by spectraframe_ycalibrate.py."""
-    prefix = f"ycalmodel_{laser_wl}_{optical_path}_"
-    components = {}
-    for path in sorted(glob.glob(os.path.join(ycalmodels_dir, f"{glob.escape(prefix)}*.pkl"))):
-        with open(path, "rb") as f:
-            component = pickle.load(f)
-        if component is not None:
-            components[os.path.basename(path)[len(prefix):-len(".pkl")]] = component
-    return components
-
-
-def select_ycalibrations(reference, twinned):
-    """Certificate ids to use for a pair, the same one on both sides if possible."""
-    for side, components in (("reference", reference), ("twinned", twinned)):
-        if not components:
-            raise NotTwinable(f"no y-calibration model for the {side} instrument (CWA §6)")
-    common = sorted(set(reference) & set(twinned))
-    return (common[0], common[0]) if common else (sorted(reference)[0], sorted(twinned)[0])
-
-
-def certified_range(component):
-    """Raman shift range in which the y-calibration is defined."""
-    return component.ref.raman_shift or (-np.inf, np.inf)
-
-
-def apply_ycalibration(frame, component):
-    """Relative-intensity calibration of x-calibrated spectra (CWA 18133 §7).
-
-    Restricted to the certified range: YCalibrationComponent returns zeros
-    outside of it. trim_axes() rounds to the nearest pixel, so the limits are set
-    to pixels inside the range; a single zero at the edge would spoil the baseline.
-    """
-    lo, hi = certified_range(component)
-
-    def calibrate(spe):
-        inside = spe.x[(spe.x >= lo) & (spe.x <= hi)]
-        if len(inside) < 2:
-            raise NotTwinable(f"spectrum outside the certified range {lo}-{hi} cm-1")
-        return component.process(
-            spe.trim_axes(method="x-axis", boundaries=(inside[0], inside[-1])))
-
-    calibrated = frame.copy()
-    calibrated["spectrum"] = [calibrate(spe) for spe in frame["spectrum"]]
-    return SpectraFrame(calibrated)
 
 
 def common_window(boundaries, *frames, source="spectrum"):

@@ -21,11 +21,10 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import pandas as pd
 from IPython.display import Image, display
+from ramanchada2.protocols.spectraframe import SpectraFrame
 
 from twinning_utils import (STATUS_OK, NotTwinable, QhiTwinningComponent,
-                            TWINNING_GROUPING_COLS, apply_ycalibration,
-                            load_ycalibrations, prepare_key_groups,
-                            select_ycalibrations)
+                            TWINNING_GROUPING_COLS, prepare_key_groups)
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
 # + tags=["parameters"]
@@ -74,38 +73,37 @@ sample_rows, sample_frames = [], []
 
 
 def key_paths(key):
-    """h5 + calmodels paths of one participant from the wildcarded upstream."""
+    """h5, calmodels and (mode "xy") ycalmodels paths of one participant."""
     h5 = upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"]
     calmodels = upstream["spectracal_*"][f"spectracal_{key}"]["calmodels"]
-    return h5, calmodels
+    ycalmodels = None
+    if mode == "xy":
+        ycalmodels = upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]
+    return h5, calmodels, ycalmodels
 
 
 def groups_for(key):
-    h5, calmodels = key_paths(key)
+    h5, calmodels, ycalmodels = key_paths(key)
     return prepare_key_groups(key, h5, calmodels, _config, tips_sample_tag,
-                              logger=logger, min_powers=min_powers)
+                              logger=logger, min_powers=min_powers,
+                              ycalmodels_dir=ycalmodels, boundaries=boundaries)
 
 
 def sample_frame(key, tag, laser_wl, optical_path):
-    """x-calibrated spectra of one more sample, None if there are none usable."""
-    h5, calmodels = key_paths(key)
-    groups = prepare_key_groups(key, h5, calmodels, _config, tag, logger=logger, min_powers=1)
+    """Calibrated spectra of one more sample, None if there are none usable."""
+    h5, calmodels, ycalmodels = key_paths(key)
+    groups = prepare_key_groups(key, h5, calmodels, _config, tag, logger=logger, min_powers=1,
+                                ycalmodels_dir=ycalmodels, boundaries=boundaries)
     frame, status, reason = groups.get((laser_wl, optical_path), (None, "not_measured", ""))
     if status != STATUS_OK:
         logger.info(f"[{key}] {tag} {laser_wl}nm {optical_path}: not harmonized, {status} {reason}")
     return frame
 
 
-def ycalibrations_for(key, laser_wl, optical_path):
-    folder = upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]
-    return load_ycalibrations(folder, laser_wl, optical_path)
-
-
 def split_validation(frame):
     """(fit_rows, validation_rows) by membership in validation_powers (section 6.5)."""
     if not validation_powers:
         return frame, None
-    from ramanchada2.protocols.spectraframe import SpectraFrame
     vpct = {round(float(v), 4) for v in validation_powers}
     mask = frame["laser_power_percent"].map(lambda v: round(float(v), 4) in vpct)
     # loc drops SpectraFrame back to DataFrame — rewrap for the frame methods
@@ -150,7 +148,7 @@ def plot_spectra(reference, twinned, cf, filename, title=""):
     save_and_show(fig, filename)
 
 
-def harmonize_samples(cmp, pair, ycal_ref, ycal_twin, stem):
+def harmonize_samples(cmp, pair, stem):
     """Section 7: apply the CF to the other samples of the twinned instrument."""
     for tag in sample_tags:
         frame_twin = sample_frame(pair["twinned_key"], tag, pair["laser_wl"],
@@ -158,9 +156,6 @@ def harmonize_samples(cmp, pair, ycal_ref, ycal_twin, stem):
         if frame_twin is None:
             continue
         frame_ref = sample_frame(reference_key, tag, pair["laser_wl"], pair["optical_path_ref"])
-        if ycal_twin is not None:
-            frame_twin = apply_ycalibration(frame_twin, ycal_twin)
-            frame_ref = None if frame_ref is None else apply_ycalibration(frame_ref, ycal_ref)
         table, twinned, reference = cmp.harmonize_sample(frame_twin, frame_ref)
         sample_rows.append(table.assign(**pair)[[*pair, *table.columns]])
         sample_frames.append(twinned.assign(**pair))
@@ -170,14 +165,6 @@ def harmonize_samples(cmp, pair, ycal_ref, ycal_twin, stem):
 
 def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     """Twin one (reference, candidate) optical-path pair; returns the summary row."""
-    ycal_ref = ycal_twin = cert_ref = cert_twin = None
-    if mode == "xy":
-        ycals_ref = ycalibrations_for(reference_key, laser_wl, op_ref)
-        ycals_twin = ycalibrations_for(twin_key, laser_wl, op_twin)
-        cert_ref, cert_twin = select_ycalibrations(ycals_ref, ycals_twin)
-        ycal_ref, ycal_twin = ycals_ref[cert_ref], ycals_twin[cert_twin]
-        frame_ref = apply_ycalibration(frame_ref, ycal_ref)
-        frame_twin = apply_ycalibration(frame_twin, ycal_twin)
     fit_r, val_r = split_validation(frame_ref)
     fit_t, val_t = split_validation(frame_twin)
     cmp = QhiTwinningComponent(
@@ -191,7 +178,8 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     cmp.derive_model()
     qhi = cmp.compute_qhi()
     row = cmp.summary_fields()
-    row.update(ycal_ref=cert_ref, ycal_twin=cert_twin,
+    row.update(ycal_ref=frame_ref["ycal_certificate"].iloc[0],
+               ycal_twin=frame_twin["ycal_certificate"].iloc[0],
                range_lo_cm1=cmp.boundaries[0], range_hi_cm1=cmp.boundaries[1])
 
     pair = dict(zip(PAIR_COLUMNS, (reference_key, twin_key, laser_wl, op_ref, op_twin)))
@@ -221,7 +209,7 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     display(qhi)
 
     harmonized_frames.append(cmp.twinned.assign(**pair))
-    harmonize_samples(cmp, pair, ycal_ref, ycal_twin, stem)
+    harmonize_samples(cmp, pair, stem)
     return row
 
 

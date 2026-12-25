@@ -1,11 +1,13 @@
-"""Synthetic end-to-end check for the CWA 18134 twinning implementation (no file IO).
+"""Synthetic checks for the CWA 18134 twinning component (no file IO).
+
+The Ploomber stage around it is covered by test_twinning_stage.py.
 
 Fabricates reference and twinned TiPS SpectraFrames (TiO2 144 cm-1 RRB band whose
 intensity is strictly proportional to slope * laser_power_mW, plus a 638 cm-1 band
 for meaningful areas) and drives the repo-side QhiTwinningComponent (subclass of
 ramanchada2's TwinningComponent) from protocols/twinning.py.
 
-Cases (per docs/cwa18134_summary.md / the approved plan):
+Cases (per docs/cwa18134_summary.md):
   * happy path: twinned slope = reference slope / 1.39  ->  CF ~= 1.39 (CWA Annex D
     worked example), exactly one Q_HI row per paired power with mean > 0.95
     (Formula 4), verdict PASS, plot renders incl. the §6.5(a) CF-corrected overlay
@@ -16,14 +18,12 @@ Cases (per docs/cwa18134_summary.md / the approved plan):
   * twinned rows missing calibrated-meter laser_power_mW (CWA §5/§6.2)
   * flat-zero spectra -> all peak fits fail
   ... all four negatives must raise NotEnoughPowers with a reason.
-
-Usage:
-    cd src && uv run python tests/test_twinning_p6.py
 """
-import os
+import re
 import sys
+from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import matplotlib
 
@@ -31,10 +31,17 @@ matplotlib.use("Agg")  # headless rendering
 
 import numpy as np
 import pandas as pd
+import pytest
+import ramanchada2
 from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.spectrum import Spectrum
 
-from twinning_utils import TWINNING_GROUPING_COLS, QhiTwinningComponent, NotEnoughPowers
+from twinning_utils import (  # noqa: E402
+    TWINNING_GROUPING_COLS,
+    NotEnoughPowers,
+    QhiTwinningComponent,
+    select_tips_rows,
+)
 
 X = np.arange(0.0, 3200.0, 1.0)
 POWERS = [20.0, 40.0, 60.0, 80.0, 100.0]  # % of available power
@@ -150,11 +157,7 @@ def test_happy_path():
     # reference slope s, twinned slope s/1.39 -> CF must be ~1.39
     cmp = run_pair(dict(slope=1.0, powers=POWERS), dict(slope=1.0 / TARGET_CF, powers=POWERS))
     _assert_cf_and_qhi(cmp)
-    verdict = getattr(cmp, "verdict", None) or cmp.compute_qhi().attrs.get("verdict")
-    if verdict is None:
-        print("  WARN: no verdict exposed (cmp.verdict / qhi_df.attrs['verdict'])")
-    else:
-        assert verdict == "PASS", f"verdict {verdict!r} != PASS"
+    assert cmp.summary_fields()["verdict"] == "PASS"
     _assert_corrected_overlay(cmp)
 
 
@@ -229,28 +232,89 @@ def test_all_fits_fail():
     )
 
 
-def main():
-    cases = [
-        ("CF/Q_HI happy path (CF ~= 1.39)", test_happy_path),
-        ("power tolerance pairing", test_power_tolerance_pairing),
-        ("unbalanced power sets", test_unbalanced_powers),
-        ("fewer than min_powers", test_too_few_powers),
-        ("missing laser_power_mW", test_missing_mW),
-        ("all peak fits fail", test_all_fits_fail),
-    ]
-    failures = 0
-    for name, fn in cases:
-        try:
-            fn()
-            print(f"PASS  {name}")
-        except Exception as e:
-            failures += 1
-            print(f"FAIL  {name}: {type(e).__name__}: {e}")
-    print("=" * 60)
-    print(f"{len(cases) - failures}/{len(cases)} cases passed"
-          + ("" if failures == 0 else " — FAILURES PRESENT"))
-    return 0 if failures == 0 else 1
+@pytest.mark.parametrize("mw_ratio", [0.5, 0.8, 2.0])
+def test_cf_is_independent_of_the_twinned_laser_power(mw_ratio):
+    """CWA §6.3: intensities rescaled to LP_R must be regressed against LP_R.
+
+    Regressing them against the twinned instrument's own mW multiplies CF by
+    LP_T / LP_R, which is invisible whenever both lasers have equal power.
+    """
+    ref_mw = [p * MW_FACTOR for p in POWERS]
+    cmp = run_pair(
+        dict(slope=1.0, powers=POWERS, mW_values=ref_mw),
+        dict(slope=1.0 / TARGET_CF, powers=POWERS, mW_values=[mw * mw_ratio for mw in ref_mw]),
+    )
+    _assert_cf_and_qhi(cmp)
+    _assert_corrected_overlay(cmp)
+    # the measured power stays available, unchanged, for reporting
+    assert np.allclose(cmp.twinned["laser_power_mW"], [mw * mw_ratio for mw in ref_mw])
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def test_corrected_points_lie_on_the_reference_line():
+    """CWA §6.5(a), checked at the abscissa where the points are drawn."""
+    ref_mw = [p * MW_FACTOR for p in POWERS]
+    cmp = run_pair(
+        dict(slope=1.0, powers=POWERS, mW_values=ref_mw),
+        dict(slope=1.0 / TARGET_CF, powers=POWERS, mW_values=[mw * 0.5 for mw in ref_mw]),
+    )
+    ax = cmp.plot()
+    line = next(ln for ln in ax[0].get_lines() if "corrected" in str(ln.get_label()))
+    intercept, slope = cmp.linreg_reference
+    x, y = (np.asarray(v, dtype=float) for v in (line.get_xdata(), line.get_ydata()))
+    assert np.allclose(y, intercept + slope * x, rtol=0.02)
+    assert "mW" in ax[0].get_xlabel()
+    matplotlib.pyplot.close("all")
+
+
+def test_unpaired_powers_are_reported():
+    cmp = run_pair(
+        dict(slope=1.0, powers=[10.0] + POWERS),
+        dict(slope=1.0, powers=POWERS + [110.0]),
+    )
+    assert cmp.unpaired_ref_powers == [10.0]
+    assert cmp.unpaired_twin_powers == [110.0]
+    assert cmp.paired_powers == POWERS
+
+
+def test_select_tips_rows_keeps_only_background_subtracted():
+    """templates_read holds raw, dark and subtracted rows side by side (§6.2)."""
+    df = pd.DataFrame({
+        "sample": ["TiPS_Ti"] * 4 + ["Neon"],
+        "background": ["BACKGROUND_ONLY", "BACKGROUND_NOT_SUBTRACTED",
+                       "BACKGROUND_SUBTRACTED", "BACKGROUND_SUBTRACTED",
+                       "BACKGROUND_SUBTRACTED"],
+        "overexposed": ["NO", "NO", "NO", "YES", "NO"],
+    })
+    kept, info = select_tips_rows(df, "TiPS_Ti")
+    assert list(kept.index) == [2]
+    assert info == {"n_tagged": 4, "n_dropped_background": 2, "n_dropped_overexposed": 1}
+
+
+def _shipped_tips(instrument):
+    """TiPS power series of a real 785 nm instrument, shipped with ramanchada2."""
+    folder = (Path(ramanchada2.__file__).parent / "auxiliary" / "spectra" / "datasets2"
+              / instrument / "twinning")
+    rows = []
+    for path in sorted(folder.glob("*.txt")):
+        percent, mw, ms, _, replicate = map(
+            int, re.search(r"_(\d+)\((\d+)mW\)_(\d+)msx(\d+)ac_(\d+)", path.name).groups())
+        rows.append(dict(
+            sample="TiPS_Ti", provider=instrument, device=instrument, device_id=instrument,
+            laser_wl=785, laser_power_percent=float(percent), laser_power_mW=float(mw),
+            time_ms=float(ms), replicate=replicate, optical_path="OP1",
+            spectrum=Spectrum.from_local_file(str(path))))
+    assert len(rows) == 25, f"expected 5 powers x 5 replicates in {folder}"
+    return SpectraFrame.from_dataframe(pd.DataFrame(rows), {})
+
+
+def test_real_instruments_give_reciprocal_correction_factors():
+    """Different powers (292 vs 285 mW at 100 %) and exposure times (6 vs 7 s)."""
+    a, b = _shipped_tips("FNMT-B_BW785"), _shipped_tips("ICV_BW785")
+    forward, backward = QhiTwinningComponent(b, a), QhiTwinningComponent(a, b)
+    forward.derive_model()
+    backward.derive_model()
+    assert forward.paired_powers == POWERS
+    assert forward.correction_factor * backward.correction_factor == pytest.approx(1, abs=0.01)
+    assert min(forward._r2(forward.reference), forward._r2(forward.twinned)) > 0.95
+    forward.compute_qhi()
+    assert forward.qhi_mean > 0.85

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
-from IPython.display import display
+from IPython.display import Image, display
 
 from twinning_utils import (STATUS_OK, NotEnoughPowers, QhiTwinningComponent,
                             TWINNING_GROUPING_COLS, prepare_key_groups)
@@ -79,12 +79,18 @@ def split_validation(frame):
     return SpectraFrame(frame.loc[~mask]), SpectraFrame(frame.loc[mask])
 
 
+def save_and_show(fig, filename):
+    """Save a figure to the plots product and embed it in the report."""
+    path = os.path.join(product["plots"], filename)
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+    display(Image(filename=path))
+
+
 def plot_pair(cmp, stem):
     """Save the 2-panel regression/area evaluation and the spectra overlay figure."""
     ax = cmp.plot()
-    fig = ax[0].figure
-    fig.savefig(os.path.join(product["plots"], f"{stem}_evaluation.png"), dpi=150)
-    plt.close(fig)
+    save_and_show(ax[0].figure, f"{stem}_evaluation.png")
 
     # section 6.5(b): twinned spectra x CF coincide with the reference per power
     fig, (ax_pre, ax_post) = plt.subplots(1, 2, figsize=(14, 3), sharex=True)
@@ -101,8 +107,7 @@ def plot_pair(cmp, stem):
     ax_pre.set_xlabel("Raman shift/cm⁻¹")
     ax_post.set_xlabel("Raman shift/cm⁻¹")
     fig.tight_layout()
-    fig.savefig(os.path.join(product["plots"], f"{stem}_spectra.png"), dpi=150)
-    plt.close(fig)
+    save_and_show(fig, f"{stem}_spectra.png")
 
 
 def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
@@ -121,32 +126,36 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     qhi = cmp.compute_qhi()
     row = cmp.summary_fields()
 
-    qhi.insert(0, "twinned_key", twin_key)
-    qhi.insert(0, "reference_key", reference_key)
+    pair = {
+        "reference_key": reference_key, "twinned_key": twin_key, "laser_wl": laser_wl,
+        "optical_path_ref": op_ref, "optical_path_twin": op_twin,
+    }
+
+    def identified(df):
+        """Prefix a per-power table with the columns that identify the pair."""
+        return df.assign(**pair)[[*pair, *df.columns]]
+
+    qhi = identified(qhi)
     qhi_rows.append(qhi)
     row["n_powers_validation"] = 0
     row["Q_HI_validation_mean"] = None
     if validation_powers:
         vdf = cmp.validation_qhi(val_r, val_t)
         if not vdf.empty:
-            vdf.insert(0, "twinned_key", twin_key)
-            vdf.insert(0, "reference_key", reference_key)
-            val_rows.append(vdf)
+            val_rows.append(identified(vdf))
             row["n_powers_validation"] = int(vdf.shape[0])
             row["Q_HI_validation_mean"] = float(vdf["Q_HI"].mean())
 
     stem = f"{reference_key}__{twin_key}_wl{laser_wl}_{op_ref}_{op_twin}"
-    plot_pair(cmp, stem)
     toc_collapsible(
         f"{stem}: CF={cmp.correction_factor:.3f} "
         f"Q_HI_mean={row['Q_HI_mean']:.3f} verdict={row['verdict']}",
         "evaluation: RRB vs laser power regressions (+ CF-corrected overlay); "
         f"see plots/{stem}_evaluation.png and plots/{stem}_spectra.png")
+    plot_pair(cmp, stem)
     display(qhi)
 
-    harmonized_frames.append(cmp.twinned.assign(
-        reference_key=reference_key, twinned_key=twin_key,
-        laser_wl=laser_wl, optical_path_ref=op_ref))
+    harmonized_frames.append(cmp.twinned.assign(**pair))
     return row
 
 
@@ -166,6 +175,7 @@ toc_heading(
 
 for path in (product["plots"], product["results"], product["results_xlsx"], product["h5"]):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
+Path(product["plots"]).mkdir(parents=True, exist_ok=True)
 
 summary_rows = []
 try:
@@ -227,7 +237,7 @@ for twin_key in [k for k in twinned_keys if k != reference_key]:
                     base.update({"verdict": "not_twinable", "reason": str(err)})
                 except Exception as err:
                     traceback.print_exc()
-                    base.update({"verdict": "not_twinable", "reason": f"error: {err}"})
+                    base.update({"verdict": "error", "reason": f"{type(err).__name__}: {err}"})
                 summary_rows.append(base)
 
 df_summary = pd.DataFrame(summary_rows, columns=RESULT_COLUMNS)
@@ -238,11 +248,11 @@ with pd.ExcelWriter(product["results_xlsx"]) as writer:
         .to_excel(writer, sheet_name="qhi_by_power", index=False)
     (pd.concat(val_rows) if val_rows else pd.DataFrame(columns=["reference_key", "twinned_key"])) \
         .to_excel(writer, sheet_name="qhi_validation", index=False)
-if harmonized_frames:
-    try:
-        pd.concat(harmonized_frames).to_hdf(product["h5"], key="twinned_harmonized", mode="w")
-    except Exception:
-        logger.warning("could not persist harmonized TiPS spectra:\n" + traceback.format_exc())
+# Always written, empty when nothing could be twinned: Ploomber fails the build
+# if a declared product is missing.
+(pd.concat(harmonized_frames, ignore_index=True) if harmonized_frames
+ else pd.DataFrame({"reference_key": [], "twinned_key": []})) \
+    .to_hdf(product["h5"], key="twinned_harmonized", mode="w")
 
 toc_heading("Summary", "h2")
 display(df_summary[["reference_key", "twinned_key", "laser_wl", "optical_path_ref",

@@ -8,6 +8,9 @@ laser-power regression, CF = S_RIR / S_RIT) with:
 
 - power-aligned reference/twinned pairing that protects the positional zip in
   ``TwinningComponent.normalize_by_laserpower_time``,
+- regression of the normalized twinned intensities against the reference laser
+  power they were normalized to (section 6.3), instead of the twinned
+  instrument's own power,
 - the Formula 4 quality factor Q_HI per power pair and its mean (section 6.5),
 - the corrected-points verification overlay (section 6.5(a)).
 
@@ -47,11 +50,18 @@ TWINNING_GROUPING_COLS = [
 # prepare_key_groups group statuses
 STATUS_OK = "ok"
 STATUS_NO_TIPS = "no_tips_rows"
+STATUS_NO_BACKGROUND_SUBTRACTED = "no_background_subtracted_rows"
 STATUS_ALL_OVEREXPOSED = "all_overexposed"
 STATUS_NO_CALMODEL = "no_x_calmodel"
 STATUS_MISSING_MW = "missing_power_meter_values"
 STATUS_INSUFFICIENT = "insufficient_powers"
 STATUS_CALIBRATION_FAILED = "calibration_failed"
+
+
+# Laser power that peak_intensity refers to after the section 6.3 normalization.
+# Equals laser_power_mW for the reference and the paired reference power for the
+# twinned instrument; laser_power_mW itself always stays the measured value.
+NORMALIZED_MW = "laser_power_mW_normalized"
 
 
 class NotEnoughPowers(Exception):
@@ -84,6 +94,14 @@ def _mw_table(frame):
     return table
 
 
+def _laser_wl_key(value):
+    """Same int for 532, 532.0 and "532", so that the two instruments pair up."""
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return value
+
+
 def _attach_mw(frame, mw_table):
     """Re-attach laser_power_mW after average() dropped it (it is not a group col)."""
     frame["laser_power_mW"] = [
@@ -104,14 +122,21 @@ def select_tips_rows(df, tips_tag):
 
     Keeps background-subtracted, non-overexposed rows of the given sample tag
     (overexposed "NO" or unset; values include "NO", free text, "HDR_MERGE").
+    templates_read also holds the raw and BACKGROUND_ONLY rows, which must not
+    be averaged with the subtracted ones (CWA 18134 section 6.2).
 
     Returns:
-        (kept_df, info): kept rows and a dict with n_tagged / n_dropped_overexposed.
+        (kept_df, info): kept rows and a dict with n_tagged /
+        n_dropped_background / n_dropped_overexposed.
     """
     tagged = df.loc[df["sample"] == tips_tag]
-    info = {"n_tagged": int(tagged.shape[0]), "n_dropped_overexposed": 0}
+    info = {"n_tagged": int(tagged.shape[0]), "n_dropped_background": 0,
+            "n_dropped_overexposed": 0}
     if tagged.empty:
         return tagged, info
+    subtracted = tagged["background"] == "BACKGROUND_SUBTRACTED"
+    info["n_dropped_background"] = int((~subtracted).sum())
+    tagged = tagged.loc[subtracted]
     overexposed = tagged["overexposed"] if "overexposed" in tagged.columns else None
     if overexposed is None:
         kept = tagged
@@ -212,10 +237,16 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
     for (laser_wl, optical_path), rows in tips.groupby(
         ["laser_wl", "optical_path"], dropna=False
     ):
+        laser_wl = _laser_wl_key(laser_wl)
         entry_id = f"[{key}] {laser_wl}nm {optical_path}"
         kept, info = select_tips_rows(rows, tips_tag)
         if kept.empty:
-            status = STATUS_ALL_OVEREXPOSED if info["n_dropped_overexposed"] else STATUS_NO_TIPS
+            if info["n_dropped_overexposed"]:
+                status = STATUS_ALL_OVEREXPOSED
+            elif info["n_dropped_background"]:
+                status = STATUS_NO_BACKGROUND_SUBTRACTED
+            else:
+                status = STATUS_NO_TIPS
             groups[(laser_wl, optical_path)] = (None, status, f"{info} at {entry_id}")
             continue
 
@@ -268,10 +299,13 @@ class QhiTwinningComponent(TwinningComponent):
       so the parent's positional zip in normalize_by_laserpower_time never sees
       unbalanced frames; fewer than min_powers common powers raises
       NotEnoughPowers at construction time,
+    - the normalized twinned intensities are regressed against the reference
+      laser power; the parent uses the twinned instrument's own power, which
+      scales CF by LP_T / LP_R whenever the two lasers differ,
     - failed 144 cm-1 peak fits are dropped before the regressions,
     - compute_qhi() applies Formula 4 per power pair against the reference area,
     - _plot() adds the corrected-points overlay of section 6.5(a) that the
-      parent left commented out (twinning.py:235-240).
+      parent left commented out.
     """
 
     def __init__(
@@ -311,9 +345,11 @@ class QhiTwinningComponent(TwinningComponent):
         Kills the positional-zip and discarded-sort hazards: after this both
         frames have identical, ascending, one-row-per-power sets.
         """
-        ref, dropped_ref = self._power_keyed(self.reference)
-        twin, dropped_twin = self._power_keyed(self.twinned)
+        ref = self._power_keyed(self.reference)
+        twin = self._power_keyed(self.twinned)
         common = sorted(set(ref["_pkey"]) & set(twin["_pkey"]))
+        self.unpaired_ref_powers = sorted(set(ref["_pkey"]) - set(common))
+        self.unpaired_twin_powers = sorted(set(twin["_pkey"]) - set(common))
         ref = ref.loc[ref["_pkey"].isin(common)].reset_index(drop=True)
         twin = twin.loc[twin["_pkey"].isin(common)].reset_index(drop=True)
         assert len(ref) == len(twin) == len(common), (
@@ -321,12 +357,11 @@ class QhiTwinningComponent(TwinningComponent):
             f"{len(ref)} ref vs {len(twin)} twinned rows for {len(common)} powers"
         )
         self.paired_powers = common
-        self.unpaired_ref_powers = dropped_ref
-        self.unpaired_twin_powers = dropped_twin
         if len(common) < self.min_powers:
             raise NotEnoughPowers(
                 f"unbalanced power sets: common powers n={len(common)} "
-                f"< min_powers={self.min_powers}"
+                f"< min_powers={self.min_powers}; unpaired powers (%): "
+                f"reference {self.unpaired_ref_powers}, twinned {self.unpaired_twin_powers}"
             )
         # CWA §5/§6.2: the regression abscissa must be the *measured* (calibrated
         # power meter) laser power — never percent x max-power. Fail with this
@@ -350,13 +385,23 @@ class QhiTwinningComponent(TwinningComponent):
             _pkey=[_percent_key(v, self.power_tolerance) for v in frame["laser_power_percent"]]
         )
         # one row per power: where a participant alternated integration times at
-        # the same set point, keep the longest exposure and report the dropouts
+        # the same set point, keep the longest exposure
         keep = frame.groupby("_pkey")["time_ms"].idxmax()
-        dropped = sorted(set(frame["_pkey"]) - set(frame.loc[keep, "_pkey"]))
-        return frame.loc[keep].reset_index(drop=True), dropped
+        if len(keep) < len(frame):
+            logger.info(
+                f"{len(frame) - len(keep)} shorter exposure(s) at an already "
+                "measured laser power are not used for twinning"
+            )
+        return frame.loc[keep].reset_index(drop=True)
+
+    def normalize_by_laserpower_time(self, source="spectrum", target="spectrum"):
+        """Formulas 1-2, recording the laser power the result corresponds to."""
+        super().normalize_by_laserpower_time(source=source, target=target)
+        self.reference[NORMALIZED_MW] = self.reference["laser_power_mW"].astype(float)
+        self.twinned[NORMALIZED_MW] = self.reference[NORMALIZED_MW].values
 
     def laser_power_regression(self, df, boundaries=None, no_fit=False, source="spectrum"):
-        """Parent loop with failed peak fits dropped before the regression.
+        """Intensity vs normalized laser power, without the failed peak fits.
 
         calc_peak_intensity returns (None, None, None) on any exception and
         LinearRegression.fit then throws on the Nones; rows whose 144 cm-1 fit
@@ -376,7 +421,7 @@ class QhiTwinningComponent(TwinningComponent):
                 f"peak fits failed (n={len(fit_df)} < min_powers={self.min_powers})"
             )
         return LinearRegression().fit(
-            fit_df[["laser_power_mW"]].values, fit_df["peak_intensity"].values
+            fit_df[[NORMALIZED_MW]].values, fit_df["peak_intensity"].values
         )
 
     def derive_model(self):
@@ -385,11 +430,11 @@ class QhiTwinningComponent(TwinningComponent):
         self.process(self.twinned, source="spe_processed", target="spectrum_harmonized")
 
     def _r2(self, frame):
-        usable = frame.dropna(subset=["peak_intensity", "laser_power_mW"])
+        usable = frame.dropna(subset=["peak_intensity", NORMALIZED_MW])
         if len(usable) < 2:
             return None
         corr = np.corrcoef(
-            usable["laser_power_mW"].astype(float), usable["peak_intensity"].astype(float)
+            usable[NORMALIZED_MW].astype(float), usable["peak_intensity"].astype(float)
         )[0, 1]
         return float(corr**2)
 
@@ -492,48 +537,50 @@ class QhiTwinningComponent(TwinningComponent):
     def _plot(self, ax, **kwargs):
         """Parent 2-panel evaluation figure plus the section 6.5(a) overlay.
 
-        Same as TwinningComponent._plot (twinning.py:213-281) with the
-        corrected-points series un-commented: RRB intensity of the twinned
-        instrument times CF must lie on the reference regression line.
+        Same as TwinningComponent._plot with the corrected-points series
+        un-commented: RRB intensity of the twinned instrument times CF must lie
+        on the reference regression line. The twinned intensities are drawn at
+        the laser power they were normalized to.
         """
         A = self.reference
         B = self.twinned
         regression_A = self.linreg_reference
         regression_B = self.linreg_twinned
         ax[0].plot(
-            A["laser_power_mW"], A["peak_intensity"], "o", label=A["device_id"].unique()
+            A[NORMALIZED_MW], A["peak_intensity"], "o", label=A["device_id"].unique()
         )
 
-        A_pred = A["laser_power_mW"] * regression_A[1] + regression_A[0]
+        A_pred = A[NORMALIZED_MW] * regression_A[1] + regression_A[0]
         ax[0].plot(
-            A["laser_power_mW"],
+            A[NORMALIZED_MW],
             A_pred,
             "-",
             label="{:.2e} * LP + {:.2e}".format(regression_A[1], regression_A[0]),
         )
 
         ax[0].plot(
-            B["laser_power_mW"], B["peak_intensity"], "+", label=B["device_id"].unique()
+            B[NORMALIZED_MW], B["peak_intensity"], "+", label=B["device_id"].unique()
         )
 
         # section 6.5(a): RRB_RIT x CF vs the RI_R regression line
         ax[0].plot(
-            B["laser_power_mW"],
+            B[NORMALIZED_MW],
             B["peak_intensity"] * self.correction_factor,
             "+",
             label="{} corrected".format(B["device_id"].unique()),
         )
 
-        B_pred = B["laser_power_mW"] * regression_B[1] + regression_B[0]
+        B_pred = B[NORMALIZED_MW] * regression_B[1] + regression_B[0]
         ax[0].plot(
-            B["laser_power_mW"],
+            B[NORMALIZED_MW],
             B_pred,
             "-",
             label="{:.2e} * LP + {:.2e}".format(regression_B[1], regression_B[0]),
         )
 
-        ax[0].set_ylabel("Peak intensity of the (fitted) peak @ 144cm-1")
-        ax[0].set_xlabel("laser power, %")
+        ax[0].set_ylabel(
+            f"Peak intensity of the (fitted) peak @ {self.reference_band_nm:g} cm⁻¹")
+        ax[0].set_xlabel("laser power, mW (twinned: normalized to the reference)")
         ax[0].legend()
         bar_width = 0.2  # Adjust this value to control the width of the groups
         bar_positions = np.arange(len(A["laser_power_percent"].values))
@@ -561,7 +608,7 @@ class QhiTwinningComponent(TwinningComponent):
         ax[1].set_ylabel("spectrum area")
         ax[1].set_xlabel("laser power, %")
         # Set the x-axis positions and labels
-        plt.xticks(bar_positions, B["laser_power_percent"])
+        ax[1].set_xticks(bar_positions, B["laser_power_percent"])
         ax[1].legend()
         plt.tight_layout()
 

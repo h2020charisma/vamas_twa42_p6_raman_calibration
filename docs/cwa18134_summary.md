@@ -108,10 +108,17 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   time), removes the baseline (snip), fits the TiO₂ RRB
   (`twinning_rrb`, default 144 cm⁻¹), regresses vs power and computes
   **CF** (Formula 3) and **Q_HI** per power pair + mean (Formula 4).
+- The normalized RI_T intensities are regressed against the **reference** laser
+  power, because after Formula 1 that is the power they correspond to ("shall
+  have equivalent laser power", §6.3). Using RI_T's own power would scale CF by
+  LP_T / LP_R. ramanchada2's `TwinningComponent` does the latter; the subclass
+  here corrects it.
 - Outputs under `{{config_output}}/twinning/`: `twinning_results.csv`/`.xlsx`
-  (slopes, CF, Q_HI mean/min, PASS/FAIL/not_twinable verdicts + reasons),
+  (slopes, CF, Q_HI mean/min, PASS/FAIL/not_twinable/skipped/error verdicts +
+  reasons),
   regression & harmonization plots (`plots/`, incl. the §6.5(a) CF-corrected
   overlay), and `twinning_harmonized.h5` (CF-multiplied TiPS spectra).
+- Not implemented: applying CF to the spectra of other samples (§7).
 - Only ≥5 distinct power levels with calibrated-power-meter measured
   `laser_power_mW` (§5/§6.2) can be twinned; everything else is reported as
   `not_twinable`/`skipped` with a reason instead of failing the DAG.

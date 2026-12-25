@@ -5,9 +5,14 @@ the TiPS test-sample spectra (>= min_powers distinct laser powers, measured mW
 from a calibrated power meter) are x-calibrated with the spectracal calmodels,
 paired per laser power and passed through QhiTwinningComponent, which yields the
 Correction Factor CF = S_RIR / S_RIT (Formula 3) plus the Q_HI quality factor
-(Formula 4, PASS > 0.9) and the CWA section 6.5 verification figures. No
-relative-intensity (y) calibration is applied — the CF absorbs the intensity
-difference (CWA 18134 section 6.3 processing chain).
+(Formula 4, PASS > 0.9) and the CWA section 6.5 verification figures. The CF is
+then applied to other samples of the twinned instrument (section 7).
+
+Runs in two modes, like calibration_verify.py:
+- "xy": spectra are also y-calibrated, as CWA 18134 section 6 requires. The
+  intensity certificates start above 144 cm-1, so this mode uses the 638 cm-1
+  band, which Annex A allows.
+- "x": no y-calibration, for comparison. Not CWA 18134 conformant.
 """
 import os.path
 import traceback
@@ -17,8 +22,10 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from IPython.display import Image, display
 
-from twinning_utils import (STATUS_OK, NotEnoughPowers, QhiTwinningComponent,
-                            TWINNING_GROUPING_COLS, prepare_key_groups)
+from twinning_utils import (STATUS_OK, NotTwinable, QhiTwinningComponent,
+                            TWINNING_GROUPING_COLS, apply_ycalibration,
+                            load_ycalibrations, prepare_key_groups,
+                            select_ycalibrations)
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
 # + tags=["parameters"]
@@ -29,7 +36,10 @@ config_root = None
 reference_key = None
 twinned_keys = None
 tips_sample_tag = "TiPS_Ti"
+mode = "x"
 reference_band_cm1 = 144
+reference_band_ycal_cm1 = 638
+sample_tags = None
 boundaries = (50, 2000)
 min_powers = 5
 power_tolerance = 0.0
@@ -37,22 +47,30 @@ validation_powers = None
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent, "twinning.log")
+logger = init_logging(Path(product["nb"]).parent, f"twinning_{mode}.log")
+if mode not in ("x", "xy"):
+    raise ValueError(f"mode must be 'x' or 'xy', got {mode!r}")
+rrb = float(reference_band_ycal_cm1 if mode == "xy" else reference_band_cm1)
+sample_tags = sample_tags or []
 validation_powers = validation_powers or []
 boundaries = tuple(boundaries)
 
 _config = load_config(os.path.join(config_root, config_templates))
 
 RESULT_COLUMNS = [
-    "reference_key", "twinned_key", "laser_wl", "optical_path_ref", "optical_path_twin",
-    "tips_sample_tag", "rrb_cm1", "n_powers_fit", "paired_powers",
+    "mode", "reference_key", "twinned_key", "laser_wl", "optical_path_ref", "optical_path_twin",
+    "tips_sample_tag", "ycal_ref", "ycal_twin", "rrb_cm1", "range_lo_cm1", "range_hi_cm1", "n_powers_fit", "paired_powers",
     "unpaired_ref_powers", "unpaired_twin_powers",
     "slope_ref", "intercept_ref", "r2_ref", "slope_twin", "intercept_twin", "r2_twin",
     "CF", "Q_HI_mean", "Q_HI_min", "n_powers_validation", "Q_HI_validation_mean",
     "verdict", "reason",
 ]
 
+PAIR_COLUMNS = ["reference_key", "twinned_key", "laser_wl",
+                "optical_path_ref", "optical_path_twin"]
+
 qhi_rows, val_rows, harmonized_frames = [], [], []
+sample_rows, sample_frames = [], []
 
 
 def key_paths(key):
@@ -66,6 +84,21 @@ def groups_for(key):
     h5, calmodels = key_paths(key)
     return prepare_key_groups(key, h5, calmodels, _config, tips_sample_tag,
                               logger=logger, min_powers=min_powers)
+
+
+def sample_frame(key, tag, laser_wl, optical_path):
+    """x-calibrated spectra of one more sample, None if there are none usable."""
+    h5, calmodels = key_paths(key)
+    groups = prepare_key_groups(key, h5, calmodels, _config, tag, logger=logger, min_powers=1)
+    frame, status, reason = groups.get((laser_wl, optical_path), (None, "not_measured", ""))
+    if status != STATUS_OK:
+        logger.info(f"[{key}] {tag} {laser_wl}nm {optical_path}: not harmonized, {status} {reason}")
+    return frame
+
+
+def ycalibrations_for(key, laser_wl, optical_path):
+    folder = upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]
+    return load_ycalibrations(folder, laser_wl, optical_path)
 
 
 def split_validation(frame):
@@ -93,13 +126,20 @@ def plot_pair(cmp, stem):
     save_and_show(ax[0].figure, f"{stem}_evaluation.png")
 
     # section 6.5(b): twinned spectra x CF coincide with the reference per power
+    plot_spectra(cmp.reference, cmp.twinned, cmp.correction_factor, f"{stem}_spectra.png")
+
+
+def plot_spectra(reference, twinned, cf, filename, title=""):
+    """Normalized spectra before and after the CF, reference in black."""
     fig, (ax_pre, ax_post) = plt.subplots(1, 2, figsize=(14, 3), sharex=True)
-    ax_pre.set_title("normalized, pre-CF")
-    ax_post.set_title(f"harmonized (CF = {cmp.correction_factor:.3f})")
-    for _, row in cmp.reference.iterrows():
-        row["spe_processed"].plot(ax=ax_pre, color="black")
-        row["spe_processed"].plot(ax=ax_post, color="black")
-    for _, row in cmp.twinned.iterrows():
+    ax_pre.set_title(f"{title} normalized, pre-CF".strip())
+    ax_post.set_title(f"{title} harmonized (CF = {cf:.4g})".strip())
+    if reference is not None:
+        for i, (_, row) in enumerate(reference.iterrows()):
+            label = "reference" if i == 0 else "_nolegend_"
+            row["spe_processed"].plot(ax=ax_pre, color="black", label=label)
+            row["spe_processed"].plot(ax=ax_post, color="black", label=label)
+    for _, row in twinned.iterrows():
         label = f"{row['laser_power_percent']}%"
         row["spe_processed"].plot(ax=ax_pre, linestyle="--", label=label)
         row["spectrum_harmonized"].plot(ax=ax_post, linestyle="--", label=label)
@@ -107,17 +147,43 @@ def plot_pair(cmp, stem):
     ax_pre.set_xlabel("Raman shift/cm⁻¹")
     ax_post.set_xlabel("Raman shift/cm⁻¹")
     fig.tight_layout()
-    save_and_show(fig, f"{stem}_spectra.png")
+    save_and_show(fig, filename)
+
+
+def harmonize_samples(cmp, pair, ycal_ref, ycal_twin, stem):
+    """Section 7: apply the CF to the other samples of the twinned instrument."""
+    for tag in sample_tags:
+        frame_twin = sample_frame(pair["twinned_key"], tag, pair["laser_wl"],
+                                  pair["optical_path_twin"])
+        if frame_twin is None:
+            continue
+        frame_ref = sample_frame(reference_key, tag, pair["laser_wl"], pair["optical_path_ref"])
+        if ycal_twin is not None:
+            frame_twin = apply_ycalibration(frame_twin, ycal_twin)
+            frame_ref = None if frame_ref is None else apply_ycalibration(frame_ref, ycal_ref)
+        table, twinned, reference = cmp.harmonize_sample(frame_twin, frame_ref)
+        sample_rows.append(table.assign(**pair)[[*pair, *table.columns]])
+        sample_frames.append(twinned.assign(**pair))
+        plot_spectra(reference, twinned, cmp.correction_factor, f"{stem}_{tag}.png", title=tag)
+        display(sample_rows[-1])
 
 
 def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     """Twin one (reference, candidate) optical-path pair; returns the summary row."""
+    ycal_ref = ycal_twin = cert_ref = cert_twin = None
+    if mode == "xy":
+        ycals_ref = ycalibrations_for(reference_key, laser_wl, op_ref)
+        ycals_twin = ycalibrations_for(twin_key, laser_wl, op_twin)
+        cert_ref, cert_twin = select_ycalibrations(ycals_ref, ycals_twin)
+        ycal_ref, ycal_twin = ycals_ref[cert_ref], ycals_twin[cert_twin]
+        frame_ref = apply_ycalibration(frame_ref, ycal_ref)
+        frame_twin = apply_ycalibration(frame_twin, ycal_twin)
     fit_r, val_r = split_validation(frame_ref)
     fit_t, val_t = split_validation(frame_twin)
     cmp = QhiTwinningComponent(
         fit_t, fit_r,
         boundaries=boundaries,
-        reference_band_cm1=float(reference_band_cm1),
+        reference_band_cm1=rrb,
         grouping_cols=TWINNING_GROUPING_COLS,
         min_powers=min_powers,
         power_tolerance=power_tolerance,
@@ -125,11 +191,10 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     cmp.derive_model()
     qhi = cmp.compute_qhi()
     row = cmp.summary_fields()
+    row.update(ycal_ref=cert_ref, ycal_twin=cert_twin,
+               range_lo_cm1=cmp.boundaries[0], range_hi_cm1=cmp.boundaries[1])
 
-    pair = {
-        "reference_key": reference_key, "twinned_key": twin_key, "laser_wl": laser_wl,
-        "optical_path_ref": op_ref, "optical_path_twin": op_twin,
-    }
+    pair = dict(zip(PAIR_COLUMNS, (reference_key, twin_key, laser_wl, op_ref, op_twin)))
 
     def identified(df):
         """Prefix a per-power table with the columns that identify the pair."""
@@ -148,7 +213,7 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
 
     stem = f"{reference_key}__{twin_key}_wl{laser_wl}_{op_ref}_{op_twin}"
     toc_collapsible(
-        f"{stem}: CF={cmp.correction_factor:.3f} "
+        f"{stem}: CF={cmp.correction_factor:.4g} "
         f"Q_HI_mean={row['Q_HI_mean']:.3f} verdict={row['verdict']}",
         "evaluation: RRB vs laser power regressions (+ CF-corrected overlay); "
         f"see plots/{stem}_evaluation.png and plots/{stem}_spectra.png")
@@ -156,6 +221,7 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     display(qhi)
 
     harmonized_frames.append(cmp.twinned.assign(**pair))
+    harmonize_samples(cmp, pair, ycal_ref, ycal_twin, stem)
     return row
 
 
@@ -163,15 +229,17 @@ def skipped_row(twin_key, laser_wl, reason):
     row = {col: None for col in RESULT_COLUMNS}
     row.update({
         "reference_key": reference_key, "twinned_key": twin_key,
-        "laser_wl": laser_wl, "tips_sample_tag": tips_sample_tag,
-        "rrb_cm1": reference_band_cm1, "verdict": "skipped", "reason": reason,
+        "mode": mode, "laser_wl": laser_wl, "tips_sample_tag": tips_sample_tag,
+        "rrb_cm1": rrb, "verdict": "skipped", "reason": reason,
     })
     return row
 
 
 toc_heading(
     f"Raman instruments twinning (CWA 18134) — RI_R: {reference_key}, "
-    f"tag: {tips_sample_tag}, RRB: {reference_band_cm1} cm-1", "h1")
+    f"tag: {tips_sample_tag}, RRB: {rrb:g} cm-1, calibration: {mode}", "h1")
+if mode == "x":
+    toc_heading("Not CWA 18134 conformant: no y-calibration (section 6), for comparison only", "p")
 
 for path in (product["plots"], product["results"], product["results_xlsx"], product["h5"]):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -216,10 +284,10 @@ for twin_key in [k for k in twinned_keys if k != reference_key]:
         for op_ref, (frame_ref, status_ref, reason_ref) in ref_ops.items():
             for op_twin, (frame_twin, status_twin, reason_twin) in twin_ops.items():
                 base = {
-                    "reference_key": reference_key, "twinned_key": twin_key,
+                    "mode": mode, "reference_key": reference_key, "twinned_key": twin_key,
                     "laser_wl": laser_wl, "optical_path_ref": op_ref,
                     "optical_path_twin": op_twin, "tips_sample_tag": tips_sample_tag,
-                    "rrb_cm1": reference_band_cm1,
+                    "rrb_cm1": rrb,
                 }
                 if status_ref != STATUS_OK:
                     base.update({"verdict": "skipped", "reason": f"reference: {status_ref} ({reason_ref})"})
@@ -233,7 +301,7 @@ for twin_key in [k for k in twinned_keys if k != reference_key]:
                     row = run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin)
                     base.update(row)
                     base.setdefault("reason", "")
-                except NotEnoughPowers as err:
+                except NotTwinable as err:
                     base.update({"verdict": "not_twinable", "reason": str(err)})
                 except Exception as err:
                     traceback.print_exc()
@@ -248,13 +316,20 @@ with pd.ExcelWriter(product["results_xlsx"]) as writer:
         .to_excel(writer, sheet_name="qhi_by_power", index=False)
     (pd.concat(val_rows) if val_rows else pd.DataFrame(columns=["reference_key", "twinned_key"])) \
         .to_excel(writer, sheet_name="qhi_validation", index=False)
+    (pd.concat(sample_rows) if sample_rows else pd.DataFrame(columns=PAIR_COLUMNS)) \
+        .to_excel(writer, sheet_name="harmonized_samples", index=False)
 # Always written, empty when nothing could be twinned: Ploomber fails the build
 # if a declared product is missing.
-(pd.concat(harmonized_frames, ignore_index=True) if harmonized_frames
- else pd.DataFrame({"reference_key": [], "twinned_key": []})) \
-    .to_hdf(product["h5"], key="twinned_harmonized", mode="w")
+for h5_key, frames, write_mode in (("twinned_harmonized", harmonized_frames, "w"),
+                                   ("samples_harmonized", sample_frames, "a")):
+    (pd.concat(frames, ignore_index=True) if frames
+     else pd.DataFrame({"reference_key": [], "twinned_key": []})) \
+        .to_hdf(product["h5"], key=h5_key, mode=write_mode)
 
 toc_heading("Summary", "h2")
-display(df_summary[["reference_key", "twinned_key", "laser_wl", "optical_path_ref",
-                    "optical_path_twin", "n_powers_fit", "CF", "Q_HI_mean",
-                    "verdict", "reason"]])
+display(df_summary[["mode", "reference_key", "twinned_key", "laser_wl", "optical_path_ref",
+                    "optical_path_twin", "ycal_ref", "ycal_twin", "n_powers_fit", "CF",
+                    "Q_HI_mean", "verdict", "reason"]])
+if sample_rows:
+    toc_heading("CF applied to other samples (section 7)", "h2")
+    display(pd.concat(sample_rows, ignore_index=True))

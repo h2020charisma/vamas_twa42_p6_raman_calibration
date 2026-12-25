@@ -1,8 +1,7 @@
 # CWA 18134 twinning protocol pipeline (see docs/cwa18134_summary.md).
-# Reuses the load + x-calibration tasks from pipeline.yaml with identical
-# product paths, so already-built products (incl. calmodels) are skipped when
-# up to date. Twinning prerequisite is x-calibration ONLY — no y-calibration:
-# the Correction Factor absorbs absolute-intensity differences.
+# Uses the load, x- and y-calibration tasks of pipeline.yaml, run only for
+# twinning_keys. Ploomber numbers grid products by their position in the key list,
+# so they are usually rebuilt here rather than taken from a pipeline.yaml run.
 # Run (from src/): uv run ploomber build -e pipeline.twinning.yaml
 meta:
     extract_upstream: False
@@ -46,18 +45,36 @@ tasks:
       key: "{{twinning_keys}}"
 
 
+  # identical to pipeline.yaml except for the grid
+  - source: spectraframe_ycalibrate.py
+    name: "spectracaly_[[key]]"
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracaly.{{report_format}}"
+      ycalmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/ycalmodels"
+    upstream: ["spectraframe_*", "spectracal_*"]
+    params:
+      config_templates: "{{config_templates}}"
+      config_root: "{{config_root}}"
+      pst_tag: "{{pst_tag}}"
+      apap_tag: "{{apap_tag}}"
+    grid:
+      key: "{{twinning_keys}}"
+
+
   # CWA 18134: per (twinned key, laser_wl, optical path) vs the configured
   # reference participant: fit the TiO2 RRB vs laser power, CF = slope_R/slope_T
   # (Formula 3), Q_HI per power pair + mean (Formula 4), plots, harmonized h5.
+  # "xy" applies the y-calibration CWA 18134 section 6 requires; "x" omits it, for
+  # comparison (same modes as calibration_verify in pipeline.yaml).
   - source: twinning.py
-    name: "twinning"
-    upstream: ["spectraframe_*", "spectracal_*"]
+    name: "twinning_[[mode]]"
+    upstream: ["spectraframe_*", "spectracal_*", "spectracaly_*"]
     product:
-      nb: "{{config_output}}/twinning/twinning.{{report_format}}"
-      results: "{{config_output}}/twinning/twinning_results.csv"
-      results_xlsx: "{{config_output}}/twinning/twinning_results.xlsx"
-      plots: "{{config_output}}/twinning/plots"
-      h5: "{{config_output}}/twinning/twinning_harmonized.h5"
+      nb: "{{config_output}}/twinning/[[mode]]/twinning.{{report_format}}"
+      results: "{{config_output}}/twinning/[[mode]]/twinning_results.csv"
+      results_xlsx: "{{config_output}}/twinning/[[mode]]/twinning_results.xlsx"
+      plots: "{{config_output}}/twinning/[[mode]]/plots"
+      h5: "{{config_output}}/twinning/[[mode]]/twinning_harmonized.h5"
     params:
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"
@@ -65,6 +82,8 @@ tasks:
       twinned_keys: "{{twinning_keys}}"
       tips_sample_tag: "{{tips_sample_tag}}"
       reference_band_cm1: "{{twinning_rrb}}"
+      reference_band_ycal_cm1: "{{twinning_rrb_ycal}}"
+      sample_tags: "{{twinning_samples}}"
       boundaries: "{{twinning_boundaries}}"
       min_powers: "{{twinning_min_powers}}"
       power_tolerance: "{{twinning_power_tolerance}}"
@@ -72,3 +91,5 @@ tasks:
     nbconvert_export_kwargs:
       # optionally hide the code from the report
       exclude_input: True
+    grid:
+      mode: ["xy", "x"]

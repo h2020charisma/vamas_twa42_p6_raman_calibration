@@ -5,6 +5,7 @@ it: injected parameters override the "parameters" cell. Every declared product
 must exist afterwards, otherwise Ploomber fails the build.
 """
 import json
+import pickle
 import sys
 from pathlib import Path
 
@@ -12,9 +13,13 @@ import matplotlib
 
 matplotlib.use("Agg")
 
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 import yaml  # noqa: E402
+from ramanchada2.protocols.calibration.ycalibration import (  # noqa: E402
+    YCalibrationCertificate, YCalibrationComponent)
+from ramanchada2.spectrum import Spectrum  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -35,9 +40,42 @@ class _IdentityCalmodel:
         return spe
 
 
-def _write_upstream(folder, key, slope, powers, laser_wl=532):
-    df = pd.DataFrame(make_frame(key, slope, powers)).rename(
+CERT = "NIST532_SRM2242a"
+X = np.arange(0.0, 4100.0, 2.0)
+
+
+def _response(key, x):
+    """Spectral sensitivity: flat for the reference, falling for the twinned."""
+    return np.ones_like(x) if key == "REF" else np.exp(-x / 1500)
+
+
+def _with_response(key, spe):
+    return Spectrum(x=spe.x, y=spe.y * _response(key, spe.x))
+
+
+def _write_ycalmodel(folder, key):
+    """What spectraframe_ycalibrate.py saves: the measured standard and its certificate."""
+    cert = YCalibrationCertificate.load(532, CERT)
+    measured = Spectrum(x=X, y=cert.Y(X) * _response(key, X))
+    folder.mkdir(exist_ok=True)
+    with open(folder / f"ycalmodel_532_OP1_{CERT}.pkl", "wb") as f:
+        # pchip: the default model can only represent responses of the certificate's
+        # own functional form, which is not what these tests are about
+        pickle.dump(YCalibrationComponent(532, measured, cert, model_method="pchip"), f)
+    return {"ycalmodels": str(folder)}
+
+
+def _write_upstream(folder, key, slope, powers, laser_wl=532, response=False):
+    df = pd.DataFrame(make_frame(key, slope, powers))
+    # a second sample, measured at one power, and a dark frame filed as 0 %
+    other = df.loc[df["laser_power_percent"] == powers[-1]].assign(sample="PST")
+    dark = df.iloc[[0]].assign(laser_power_percent=0.0, laser_power_mW=0.0)
+    df = pd.concat([df, other, dark], ignore_index=True).rename(
         columns={"time_ms": "integration_time_ms"})
+    if response:
+        df["spectrum"] = [_with_response(key, spe) for spe in df["spectrum"]]
+    if key == "TWN":
+        df["sample"] = df["sample"].replace("TiPS_Ti", "TIPS_Ti")
     df["laser_wl"] = laser_wl
     df = df.assign(overexposed="NO", background="BACKGROUND_SUBTRACTED",
                    instrument_make="Make", instrument_model="Model")
@@ -51,7 +89,7 @@ def run_stage(tmp_path, monkeypatch):
     monkeypatch.setattr(twinning_utils, "load_calibration_model",
                         lambda *args: _IdentityCalmodel())
 
-    def _run(twin_powers, twin_wl=532, **params):
+    def _run(twin_powers, twin_wl=532, response=False, ycalmodels=True, **params):
         (tmp_path / "config.json").write_text(json.dumps({"templates": {}}))
         out = tmp_path / "output" / "twinning"  # deliberately not created
         product = {name: str(out / filename) for name, filename in PRODUCTS.items()}
@@ -59,12 +97,17 @@ def run_stage(tmp_path, monkeypatch):
             "product": product,
             "upstream": {
                 "spectraframe_*": {
-                    "spectraframe_REF": _write_upstream(tmp_path, "REF", 1.0, POWERS),
+                    "spectraframe_REF": _write_upstream(
+                        tmp_path, "REF", 1.0, POWERS, response=response),
                     "spectraframe_TWN": _write_upstream(
-                        tmp_path, "TWN", 1.0 / TARGET_CF, twin_powers, twin_wl),
+                        tmp_path, "TWN", 1.0 / TARGET_CF, twin_powers, twin_wl, response),
                 },
                 "spectracal_*": {f"spectracal_{k}": {"calmodels": str(tmp_path)}
                                  for k in ("REF", "TWN")},
+                "spectracaly_*": {
+                    f"spectracaly_{k}": _write_ycalmodel(tmp_path / f"ycal_{k}", k)
+                    if ycalmodels else {"ycalmodels": str(tmp_path)}
+                    for k in ("REF", "TWN")},
             },
             "config_templates": "config.json",
             "config_root": str(tmp_path),
@@ -143,6 +186,47 @@ def test_unexpected_error_is_not_reported_as_a_property_of_the_data(run_stage, m
     assert "plotting broke" in row["reason"]
 
 
+def test_ycalibration_removes_a_difference_in_spectral_response(run_stage):
+    """CWA §6 requires y-calibration: a scalar CF cannot correct a sloped response."""
+    q = {}
+    for mode in ("x", "xy"):
+        product = run_stage(POWERS, response=True, mode=mode)
+        _assert_all_products_exist(product)
+        (row,) = pd.read_csv(product["results"]).to_dict("records")
+        assert row["mode"] == mode
+        q[mode] = row
+    assert q["x"]["rrb_cm1"] == 144 and pd.isna(q["x"]["ycal_ref"])
+    assert q["xy"]["rrb_cm1"] == 638 and q["xy"]["ycal_ref"] == q["xy"]["ycal_twin"] == CERT
+    assert q["xy"]["range_lo_cm1"] >= 150, "outside the certified range"
+    assert q["xy"]["Q_HI_mean"] > 0.97 > 0.93 > q["x"]["Q_HI_mean"]
+
+
+def test_band_outside_the_certified_range_is_refused(run_stage):
+    product = run_stage(POWERS, mode="xy", reference_band_ycal_cm1=144)
+    (row,) = pd.read_csv(product["results"]).to_dict("records")
+    assert row["verdict"] == "not_twinable"
+    assert "144" in row["reason"] and "outside" in row["reason"]
+
+
+def test_missing_ycalibration_is_reported(run_stage):
+    product = run_stage(POWERS, mode="xy", ycalmodels=False)
+    (row,) = pd.read_csv(product["results"]).to_dict("records")
+    assert row["verdict"] == "not_twinable"
+    assert "no y-calibration model" in row["reason"]
+
+
+@pytest.mark.parametrize("mode", ["x", "xy"])
+def test_cf_is_applied_to_other_samples(run_stage, mode):
+    """CWA §7; samples that were not measured are left out."""
+    product = run_stage(POWERS, mode=mode, sample_tags=["PST", "S0N"], response=mode == "xy")
+    table = pd.read_excel(product["results_xlsx"], sheet_name="harmonized_samples")
+    assert list(table["sample"]) == ["PST"]
+    assert table["Q_HI"].iloc[0] > 0.97
+    spectra = pd.read_hdf(product["h5"], key="samples_harmonized")
+    assert len(spectra) == 1 and "spectrum_harmonized" in spectra
+    assert any(path.name.endswith("_PST.png") for path in Path(product["plots"]).iterdir())
+
+
 def _placeholders(node):
     import re
     return set(re.findall(r"\{\{\s*(\w+)\s*\}\}", yaml.safe_dump(node)))
@@ -158,19 +242,21 @@ def test_example_env_defines_every_pipeline_placeholder():
 
 def test_twinning_task_wiring_matches_the_stage():
     tasks = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["tasks"]
-    task = next(t for t in tasks if t["name"] == "twinning")
-    assert set(task["upstream"]) == {"spectraframe_*", "spectracal_*"}
+    task = next(t for t in tasks if t["name"] == "twinning_[[mode]]")
+    assert set(task["upstream"]) == {"spectraframe_*", "spectracal_*", "spectracaly_*"}
+    assert set(task["grid"]["mode"]) == {"x", "xy"}
+    assert all("[[mode]]" in path for path in task["product"].values())
     assert set(task["product"]) == set(PRODUCTS)
 
 
 def test_shared_tasks_match_the_main_pipeline():
-    """Products are reused only while the shared tasks stay identical."""
+    """Twinning must use the same calibration as the main pipeline."""
     def tasks(path):
         return {t.get("name"): t for t in
                 yaml.safe_load(path.read_text(encoding="utf-8"))["tasks"]}
 
     main, twin = tasks(SRC / "pipeline.yaml"), tasks(PIPELINE)
-    for name in ("spectraframe_[[key]]", "spectracal_[[key]]"):
+    for name in ("spectraframe_[[key]]", "spectracal_[[key]]", "spectracaly_[[key]]"):
         assert twin[name]["product"] == main[name]["product"], name
         assert twin[name]["params"] == main[name]["params"], name
 

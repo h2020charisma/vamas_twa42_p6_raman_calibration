@@ -7,12 +7,8 @@
 > **Implementation status:** implemented in **ramanchada2**
 > (`ramanchada2.protocols.twinning.TwinningComponent`) **and in the VAMAS P6
 > pipeline** as `src/pipeline.twinning.yaml` + `src/twinning.py` /
-> `src/twinning_utils.py`. The pipeline applies the **x-calibration
-> prerequisite only** — deliberately: the Correction Factor absorbs absolute
-> intensity differences, and the spec's own §6.3 pre-processing chain contains
-> no y-calibration step. Full CWA 18133 x/y calibration remains the
-> instrument-qualification prerequisite, verified outside this data-processing
-> task.
+> `src/twinning_utils.py`. It runs with x- and y-calibration (mode `xy`, as §6
+> requires) and, for comparison, with x-calibration only (mode `x`).
 
 ## What it is (and how it differs from CWA 18133)
 
@@ -95,34 +91,43 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
 `uv run ploomber build -e pipeline.twinning.yaml`; env keys in
 `src/env.twinning.example.yaml`):
 
-- The pipeline reuses the standard `spectraframe_load.py` + 
-  `spectraframe_calibrate.py` tasks over the `twinning_keys` list, then a
-  single `twinning` task (`src/twinning.py`, helpers in
+- The pipeline runs the standard `spectraframe_load.py`,
+  `spectraframe_calibrate.py` and `spectraframe_ycalibrate.py` tasks over the
+  `twinning_keys` list, then one `twinning` task per mode (`src/twinning.py`, helpers in
   `src/twinning_utils.py`) wraps ramanchada2's `TwinningComponent` via a
   `QhiTwinningComponent` subclass.
 - Per configured reference participant (`twinning_reference_key`) ×
   twinned participant, per laser wavelength / optical path, it: selects the
   background-subtracted TiPS rows (sample tag `tips_sample_tag`), applies the
-  x-cal model (`calmodel.apply_calibration_x`), averages replicates, aligns
+  x-cal model (`calmodel.apply_calibration_x`) and, in mode `xy`, the y-cal model
+  (the same certificate on both instruments if possible), averages replicates, aligns
   the two frames on paired laser powers, then normalizes (power + integration
   time), removes the baseline (snip), fits the TiO₂ RRB
-  (`twinning_rrb`, default 144 cm⁻¹), regresses vs power and computes
+  (`twinning_rrb`, 144 cm⁻¹; `twinning_rrb_ycal`, 638 cm⁻¹ in mode `xy`), regresses vs power and computes
   **CF** (Formula 3) and **Q_HI** per power pair + mean (Formula 4).
 - The normalized RI_T intensities are regressed against the **reference** laser
   power, because after Formula 1 that is the power they correspond to ("shall
   have equivalent laser power", §6.3). Using RI_T's own power would scale CF by
   LP_T / LP_R. ramanchada2's `TwinningComponent` does the latter; the subclass
   here corrects it.
-- Outputs under `{{config_output}}/twinning/`: `twinning_results.csv`/`.xlsx`
+- **144 cm⁻¹ and y-calibration exclude each other in practice.** The certified
+  range of the intensity standards starts at 150 cm⁻¹ (532 nm) or 200 cm⁻¹
+  (785 nm), so there is no certified correction at the band the CWA uses in its
+  example. Mode `xy` therefore uses 638 cm⁻¹, which Annex A allows. The two modes
+  give different CF values by construction (different band, and y-calibrated
+  intensities are relative to the intensity standard): compare their Q_HI, not CF.
+- Areas (Q_HI) are compared only over the range that both instruments, and in mode
+  `xy` both certificates, cover.
+- CF is applied to `twinning_samples` (§7). If the reference measured the same
+  sample, the spectra are normalized to its laser power and time and Q_HI is given.
+- Outputs under `{{config_output}}/twinning/<mode>/`: `twinning_results.csv`/`.xlsx`
   (slopes, CF, Q_HI mean/min, PASS/FAIL/not_twinable/skipped/error verdicts +
   reasons),
   regression & harmonization plots (`plots/`, incl. the §6.5(a) CF-corrected
   overlay), and `twinning_harmonized.h5` (CF-multiplied TiPS spectra).
-- Not implemented: applying CF to the spectra of other samples (§7).
 - Only ≥5 distinct power levels with calibrated-power-meter measured
   `laser_power_mW` (§5/§6.2) can be twinned; everything else is reported as
   `not_twinable`/`skipped` with a reason instead of failing the DAG.
   Optional §6.5 validation at `twinning_validation_powers` (2 extra powers).
-- Depends on 18133 **x-calibration** being applied first (prerequisite
-  chain); y-calibration is deliberately not applied — CF absorbs the
-  intensity scale.
+- Laser powers are paired by equal `laser_power_percent`, so participants who
+  chose different percentages cannot be twinned with each other.

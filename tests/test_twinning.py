@@ -33,6 +33,8 @@ import numpy as np
 import pandas as pd
 import pytest
 import ramanchada2
+from ramanchada2.protocols.calibration.ycalibration import (
+    YCalibrationCertificate, YCalibrationComponent)
 from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.spectrum import Spectrum
 
@@ -40,6 +42,7 @@ from twinning_utils import (  # noqa: E402
     TWINNING_GROUPING_COLS,
     NotEnoughPowers,
     QhiTwinningComponent,
+    apply_ycalibration,
     select_tips_rows,
 )
 
@@ -318,3 +321,37 @@ def test_real_instruments_give_reciprocal_correction_factors():
     assert min(forward._r2(forward.reference), forward._r2(forward.twinned)) > 0.95
     forward.compute_qhi()
     assert forward.qhi_mean > 0.85
+
+
+def test_other_sample_without_reference_measurement_keeps_its_conditions():
+    """CWA §7: CF times the spectrum is what the reference would have measured."""
+    cmp = run_pair(dict(slope=1.0, powers=POWERS), dict(slope=1.0 / TARGET_CF, powers=POWERS))
+    other = make_frame("TWN", slope=0.5, powers=[50.0], mW_values=[7.0])
+    table, twinned, reference = cmp.harmonize_sample(other)
+    assert reference is None
+    assert table["Q_HI"].isna().all()
+    assert table["laser_power_mW_harmonized"].iloc[0] == 7.0
+    ratio = max(twinned["spectrum_harmonized"].iloc[0].y) / max(twinned["spe_processed"].iloc[0].y)
+    assert ratio == pytest.approx(TARGET_CF, abs=0.02)
+
+
+def test_areas_are_compared_over_the_common_range():
+    ref = make_frame("REF", slope=1.0, powers=POWERS)
+    twin = make_frame("TWN", slope=1.0, powers=POWERS)
+    twin["spectrum"] = [spe.trim_axes(method="x-axis", boundaries=(90, 1200))
+                        for spe in twin["spectrum"]]
+    cmp = QhiTwinningComponent(twin, ref, boundaries=(50, 2000))
+    assert cmp.boundaries == pytest.approx((90, 1200), abs=1)
+
+
+@pytest.mark.parametrize("offset", [0.0, 0.4, 0.9, 1.6])
+def test_ycalibrated_spectra_have_no_uncertified_pixels(offset):
+    """The nearest pixel to the certified limit may lie outside and become zero."""
+    x = np.arange(offset, 4500.0, 2.0)
+    cert = YCalibrationCertificate.load(532, "LED532_EL0-9001")
+    component = YCalibrationComponent(532, Spectrum(x=x, y=cert.Y(x)), cert)
+    frame = make_frame("REF", slope=1.0, powers=[100.0])
+    frame["spectrum"] = [Spectrum(x=x, y=np.ones_like(x)) for _ in range(len(frame))]
+    for spe in apply_ycalibration(frame, component)["spectrum"]:
+        assert spe.x[0] >= 150 and spe.x[-1] <= 4000
+        assert (spe.y > 0).all()

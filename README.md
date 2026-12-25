@@ -147,16 +147,26 @@ interpolator: "poly"
 
 ### Twinning (CWA 18134)
 
-[CWA 18134:2024](docs/cwa18134_summary.md) "twins" two already x-calibrated instruments in absolute Raman intensity: from the TiPS (epoxy + anatase TiO₂) test sample measured at ≥5 laser powers in each instrument, the TiO₂ 144 cm⁻¹ reference band is fitted and regressed vs laser power; the **Correction Factor CF = S_ref / S_twin** (Formula 3) harmonizes the twinned instrument's spectra, and the quality factor **Q_HI** (Formula 4, per power pair, averaged; ideal 1, >0.9 very good) verifies the harmonization. Twinning runs as a separate pipeline reusing the standard load + x-calibration tasks; the x-cal models are produced by the pipeline's `spectracal` tasks and consumed from disk by the `twinning` task (tasks whose products are unchanged are skipped). Copy `src/env.twinning.example.yaml` to `src/env.twinning.yaml` (Ploomber picks it up by name, your `env.yaml` is not used), keeping `config_root`/`config_output` and `fit_ne_peaks`/`match_mode`/`interpolator` identical to your main-pipeline run:
+[CWA 18134:2024](docs/cwa18134_summary.md) "twins" two instruments in absolute Raman intensity. The TiPS test sample (epoxy + anatase TiO₂) is measured at ≥5 laser powers on both; a TiO₂ reference band is fitted and regressed against laser power. The **Correction Factor CF = S_ref / S_twin** (Formula 3) harmonizes the spectra of the twinned instrument, and the quality factor **Q_HI** (Formula 4; ideal 1, >0.9 very good) verifies the result. The CF is then applied to other samples of the twinned instrument (§7).
+
+The twinning pipeline runs in two modes and writes both, so they can be compared:
+
+| Mode | Calibration | Reference band | |
+|---|---|---|---|
+| `xy` | x and y (CWA 18133) | 638 cm⁻¹ | what CWA 18134 §6 requires |
+| `x` | x only | 144 cm⁻¹ | for comparison, not CWA conformant |
+
+`xy` cannot use 144 cm⁻¹: the 532 and 785 nm intensity certificates start at 150 and 200 cm⁻¹. Annex A allows the 638 cm⁻¹ band instead.
+
+Copy `src/env.twinning.example.yaml` to `src/env.twinning.yaml` (Ploomber picks it up by name, your `env.yaml` is not used) and set the paths and participants:
 
 ```yaml
-twinning_reference_key: "P6_01201"   # single configured reference participant
+twinning_reference_key: "P6_0801"    # single configured reference participant
 twinning_keys:                       # participants to twin (MUST include the reference)
-  - "P6_01201"
+  - "P6_0801"
   - "P6_0601"
-tips_sample_tag: "TiPS_Ti"           # or "TiPS_PS"; one tag per run
-twinning_rrb: 144                    # TiO2 RRB, cm-1
-twinning_min_powers: 5               # CWA §6.2 minimum distinct laser powers
+tips_sample_tag: "TiPS_Ti"
+twinning_samples: ["TiPS_PS", "PST", "S0N"]   # other samples to harmonize
 ```
 
 ```sh
@@ -164,7 +174,7 @@ cd src
 uv run ploomber build -e pipeline.twinning.yaml
 ```
 
-Outputs land under `config_output/twinning/`: `twinning_results.csv`/`.xlsx` (slopes, CF, Q_HI mean/min, PASS/FAIL/not_twinable/skipped/error + reasons), `plots/` (regression + CF-corrected overlays), `twinning_harmonized.h5`.
+Outputs land under `config_output/twinning/xy/` and `config_output/twinning/x/`: the report, `twinning_results` `.csv`/`.xlsx` (slopes, CF, Q_HI, PASS/FAIL/not_twinable/skipped/error + reasons), the figures and the harmonized spectra (`.h5`).
 
 ### Step 2: Run pipeline
 

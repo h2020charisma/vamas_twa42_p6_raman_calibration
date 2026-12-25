@@ -14,12 +14,16 @@ laser-power regression, CF = S_RIR / S_RIT) with:
 - the Formula 4 quality factor Q_HI per power pair and its mean (section 6.5),
 - the corrected-points verification overlay (section 6.5(a)).
 
-Prerequisite is x-axis (18133) calibration only: relative-intensity (y)
-calibration is intentionally not applied here, the CF absorbs the intensity
-difference (verified against the CWA 18134 §6.3 processing chain).
+CWA 18134 §6 requires both instruments to be x- and y-calibrated (CWA 18133)
+first; apply_ycalibration() does the y part. The CF alone is a single scalar and
+cannot compensate a wavenumber-dependent difference in spectral response.
 """
 
+import functools
+import glob
 import logging
+import os
+import pickle
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -57,6 +61,11 @@ STATUS_MISSING_MW = "missing_power_meter_values"
 STATUS_INSUFFICIENT = "insufficient_powers"
 STATUS_CALIBRATION_FAILED = "calibration_failed"
 
+# Minimum prominence of a reference band candidate, in units of the noise (MAD).
+# The parent default (0.01) fits every noise maximum around the band, which is
+# slow and makes the fit of the weaker 638 cm-1 band abort.
+PEAK_PROMINENCE_MAD = 10
+
 
 # Laser power that peak_intensity refers to after the section 6.3 normalization.
 # Equals laser_power_mW for the reference and the paired reference power for the
@@ -64,7 +73,11 @@ STATUS_CALIBRATION_FAILED = "calibration_failed"
 NORMALIZED_MW = "laser_power_mW_normalized"
 
 
-class NotEnoughPowers(Exception):
+class NotTwinable(Exception):
+    """The pair does not satisfy a CWA 18134 prerequisite; the message says which."""
+
+
+class NotEnoughPowers(NotTwinable):
     """A reference/twinned group cannot be twinned (too few usable powers)."""
 
 
@@ -117,8 +130,13 @@ def _attach_mw(frame, mw_table):
     return frame
 
 
+def tagged_rows(df, tag):
+    """Rows of a sample; participants write TiPS_Ti as well as TIPS_Ti."""
+    return df.loc[df["sample"].astype(str).str.lower() == str(tag).lower()]
+
+
 def select_tips_rows(df, tips_tag):
-    """TiPS rows usable for twinning from a templates_read slice.
+    """Rows of one sample usable for twinning from a templates_read slice.
 
     Keeps background-subtracted, non-overexposed rows of the given sample tag
     (overexposed "NO" or unset; values include "NO", free text, "HDR_MERGE").
@@ -129,7 +147,7 @@ def select_tips_rows(df, tips_tag):
         (kept_df, info): kept rows and a dict with n_tagged /
         n_dropped_background / n_dropped_overexposed.
     """
-    tagged = df.loc[df["sample"] == tips_tag]
+    tagged = tagged_rows(df, tips_tag)
     info = {"n_tagged": int(tagged.shape[0]), "n_dropped_background": 0,
             "n_dropped_overexposed": 0}
     if tagged.empty:
@@ -166,6 +184,11 @@ def build_twin_spectra_frame(rows, key, cfg=None):
         if col not in df.columns:
             df[col] = np.nan
         df[col] = df[col].map(parse_numeric_value)
+    # dark frames recorded as a 0 % "power level" carry no Raman signal
+    dark = (df["laser_power_percent"] == 0) | (df["laser_power_mW"] == 0)
+    df = df.loc[~dark].copy()
+    if df.empty:
+        return None, "no_rows"
     # CWA 18134 §5 requires calibrated-power-meter measured mW for every used
     # spectrum — no fallback to percent x max_laser_power_mW.
     bad = df[["laser_power_percent", "laser_power_mW", "integration_time_ms"]].isna().any(axis=1)
@@ -209,6 +232,12 @@ def build_twin_spectra_frame(rows, key, cfg=None):
     return SpectraFrame.from_dataframe(df, {"integration_time_ms": "time_ms"}), ""
 
 
+@functools.lru_cache(maxsize=4)
+def _read_templates(h5_path):
+    """templates_read of one participant; read once for all requested samples."""
+    return pd.read_hdf(h5_path, key="templates_read")
+
+
 def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, min_powers=5):
     """Per (laser_wl, optical_path) x-calibrated TiPS SpectraFrames for one participant.
 
@@ -217,7 +246,7 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         h5_path: spectraframe_load h5 with the 'templates_read' key.
         calmodels_dir: spectracal calmodels folder for this key.
         cfg: loaded config_pipeline json (for per-sample units).
-        tips_tag: TiPS sample tag ("TiPS_Ti" or "Tips_PS" style sample names).
+        tips_tag: sample tag, case-insensitive (TiPS, or any sample to harmonize).
         min_powers: minimum distinct laser power levels for an ok group.
 
     Returns:
@@ -226,13 +255,13 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
     """
     log = logger if logger is not None else globals()["logger"]
     groups = {}
-    df = pd.read_hdf(h5_path, key="templates_read")
-    tips = df.loc[df["sample"] == tips_tag]
+    tips = tagged_rows(_read_templates(h5_path), tips_tag)
     if tips.empty:
         return groups
 
     units = cfg.get("templates", {}).get(key, {}).get("units", {})
-    spe_units = units.get(str(tips_tag).lower(), units.get("ti", "cm-1"))
+    default_units = units.get("ti", "cm-1") if str(tips_tag).lower().startswith("tips") else "cm-1"
+    spe_units = units.get(str(tips_tag).lower(), default_units)
 
     for (laser_wl, optical_path), rows in tips.groupby(
         ["laser_wl", "optical_path"], dropna=False
@@ -290,6 +319,65 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
     return groups
 
 
+def load_ycalibrations(ycalmodels_dir, laser_wl, optical_path):
+    """{certificate id: YCalibrationComponent} saved by spectraframe_ycalibrate.py."""
+    prefix = f"ycalmodel_{laser_wl}_{optical_path}_"
+    components = {}
+    for path in sorted(glob.glob(os.path.join(ycalmodels_dir, f"{glob.escape(prefix)}*.pkl"))):
+        with open(path, "rb") as f:
+            component = pickle.load(f)
+        if component is not None:
+            components[os.path.basename(path)[len(prefix):-len(".pkl")]] = component
+    return components
+
+
+def select_ycalibrations(reference, twinned):
+    """Certificate ids to use for a pair, the same one on both sides if possible."""
+    for side, components in (("reference", reference), ("twinned", twinned)):
+        if not components:
+            raise NotTwinable(f"no y-calibration model for the {side} instrument (CWA §6)")
+    common = sorted(set(reference) & set(twinned))
+    return (common[0], common[0]) if common else (sorted(reference)[0], sorted(twinned)[0])
+
+
+def certified_range(component):
+    """Raman shift range in which the y-calibration is defined."""
+    return component.ref.raman_shift or (-np.inf, np.inf)
+
+
+def apply_ycalibration(frame, component):
+    """Relative-intensity calibration of x-calibrated spectra (CWA 18133 §7).
+
+    Restricted to the certified range: YCalibrationComponent returns zeros
+    outside of it. trim_axes() rounds to the nearest pixel, so the limits are set
+    to pixels inside the range; a single zero at the edge would spoil the baseline.
+    """
+    lo, hi = certified_range(component)
+
+    def calibrate(spe):
+        inside = spe.x[(spe.x >= lo) & (spe.x <= hi)]
+        if len(inside) < 2:
+            raise NotTwinable(f"spectrum outside the certified range {lo}-{hi} cm-1")
+        return component.process(
+            spe.trim_axes(method="x-axis", boundaries=(inside[0], inside[-1])))
+
+    calibrated = frame.copy()
+    calibrated["spectrum"] = [calibrate(spe) for spe in frame["spectrum"]]
+    return SpectraFrame(calibrated)
+
+
+def common_window(boundaries, *frames, source="spectrum"):
+    """Part of boundaries that every spectrum of every frame covers.
+
+    Formula 4 compares areas, which is only meaningful over the same range.
+    """
+    lo, hi = boundaries
+    for frame in frames:
+        lo = max([lo, *(min(spe.x) for spe in frame[source])])
+        hi = min([hi, *(max(spe.x) for spe in frame[source])])
+    return (float(lo), float(hi))
+
+
 class QhiTwinningComponent(TwinningComponent):
     """TwinningComponent with CWA 18134 §6.5 quality-of-harmonization checks.
 
@@ -338,6 +426,13 @@ class QhiTwinningComponent(TwinningComponent):
         self.qhi_mean = None
         self.qhi_min = None
         self._align()
+        self.boundaries = common_window(self.boundaries, self.reference, self.twinned)
+        if not self.boundaries[0] < self.reference_band_nm < self.boundaries[1]:
+            raise NotTwinable(
+                f"reference band {self.reference_band_nm:g} cm-1 is outside the range "
+                f"{self.boundaries[0]:.0f}-{self.boundaries[1]:.0f} cm-1 usable on both "
+                "instruments"
+            )
 
     def _align(self):
         """Intersect the power sets and re-sort both frames by laser power.
@@ -399,6 +494,12 @@ class QhiTwinningComponent(TwinningComponent):
         super().normalize_by_laserpower_time(source=source, target=target)
         self.reference[NORMALIZED_MW] = self.reference["laser_power_mW"].astype(float)
         self.twinned[NORMALIZED_MW] = self.reference[NORMALIZED_MW].values
+
+    def calc_peak_intensity(self, spe, boundaries=None, prominence_coeff=PEAK_PROMINENCE_MAD,
+                            **kwargs):
+        """Parent fit, started from maxima that stand out from the noise."""
+        return super().calc_peak_intensity(
+            spe, boundaries=boundaries, prominence_coeff=prominence_coeff, **kwargs)
 
     def laser_power_regression(self, df, boundaries=None, no_fit=False, source="spectrum"):
         """Intensity vs normalized laser power, without the failed peak fits.
@@ -533,6 +634,59 @@ class QhiTwinningComponent(TwinningComponent):
         )
         df["Q_HI"] = 1.0 - (df["A_ref"] - df["A_twinned_harmonized"]).abs() / df["A_ref"]
         return df
+
+    def harmonize_sample(self, twin_frame, ref_frame=None):
+        """Section 7: apply the CF to another sample of the twinned instrument.
+
+        With a measurement of the same sample on the reference instrument, the
+        spectra are normalized to its laser power and integration time (Formulas
+        1-2) and Q_HI is calculated. Without one, they keep their own conditions:
+        the result is what the reference would measure at the same power and time.
+
+        Returns:
+            (table, twinned, reference): one row per measurement condition, the
+            harmonized SpectraFrame and the one-row reference frame (or None).
+        """
+        twin = SpectraFrame(
+            _average_keep_mw(twin_frame, self.grouping_cols).reset_index(drop=True))
+        ref = None
+        frames = [twin]
+        if ref_frame is not None and len(ref_frame):
+            ref = _average_keep_mw(ref_frame, self.grouping_cols)
+            # one reference condition: the one that collected most light
+            best = (ref["laser_power_mW"] * ref["time_ms"]).astype(float).values.argmax()
+            ref = SpectraFrame(ref.iloc[[best]].reset_index(drop=True))
+            frames.append(ref)
+        window = common_window(self.boundaries, *frames)
+        for frame in frames:
+            frame.trim(boundaries=window, target="spe_processed")
+        lp_twin = twin["laser_power_mW"].astype(float).values
+        time_twin = twin["time_ms"].astype(float).values
+        lp_ref = lp_twin if ref is None else np.full(len(twin), float(ref["laser_power_mW"].iloc[0]))
+        time_ref = time_twin if ref is None else np.full(len(twin), float(ref["time_ms"].iloc[0]))
+        if ref is not None:
+            for index, scale in enumerate(lp_ref / lp_twin * time_ref / time_twin):
+                twin.at[index, "spe_processed"] = twin.at[index, "spe_processed"] * scale
+        twin.baseline_snip(source="spe_processed", target="spe_processed")
+        twin.multiply(self.correction_factor, source="spe_processed", target="spectrum_harmonized")
+        twin.spe_area(boundaries=window, source="spectrum_harmonized", target="area_harmonized")
+        area_ref = np.nan
+        if ref is not None:
+            ref.baseline_snip(source="spe_processed", target="spe_processed")
+            ref.spe_area(boundaries=window, source="spe_processed", target="area")
+            area_ref = float(ref["area"].iloc[0])
+        table = pd.DataFrame({
+            "sample": twin["sample"].values,
+            "laser_power_mW_twinned": lp_twin,
+            "time_ms_twinned": time_twin,
+            "laser_power_mW_harmonized": lp_ref,
+            "time_ms_harmonized": time_ref,
+            "CF": self.correction_factor,
+            "A_ref": area_ref,
+            "A_twinned_harmonized": twin["area_harmonized"].values,
+        })
+        table["Q_HI"] = 1.0 - (table["A_ref"] - table["A_twinned_harmonized"]).abs() / table["A_ref"]
+        return table, twin, ref
 
     def _plot(self, ax, **kwargs):
         """Parent 2-panel evaluation figure plus the section 6.5(a) overlay.

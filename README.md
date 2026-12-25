@@ -118,6 +118,14 @@ cd src
 uv run ploomber build -e pipeline.demo.yaml
 ```
 
+The demo needs no data download — one participant (`CSIC_ICV`) ships in `examples/ploomber_demo`.
+
+👉 **New here?** Start with the [minimal worked example](docs/minimal_example.md). It lists what
+to run, what numbers to expect, and which two choices must not change. To do the same steps by
+hand, one call each, open
+[`examples/notebook/calibration_resolution_minimal.ipynb`](examples/notebook/calibration_resolution_minimal.ipynb) —
+it ends by printing its own values next to the pipeline values.
+
 ## 🚀 Usage
 
 ### Step 1: Set up configuration
@@ -203,6 +211,26 @@ uv run pytest tests/test_slides_content.py tests/test_pipeline_yaml.py -v
 - [Tasks](README_pipeline.md)
 - [Configuration Files](README_config.md)
 - [Input Files](README_input.md)
+
+## 📚 Protocol and method reference
+
+Definitions, formulas, and where each calculation lives in the code.
+
+- [Minimal worked example](docs/minimal_example.md) — what to run, what to expect, what not to change
+- [CWA 18133 summary](docs/cwa18133_summary.md) — calibration and verification protocols
+- [CWA 18134 summary](docs/cwa18134_summary.md)
+- [Wavenumber (x) calibration](docs/xcalibration.md) — CWA 18133 §2
+- [Relative intensity (y) calibration](docs/ycalibration.md)
+- [Resolution curves](docs/resolution_curves.md) — CWA 18133 §3–4 (SpeD, PRC, SRes, SRC)
+- [Implementation summary vs CWA 18133](docs/summary.md) — what the pipeline does and does not implement
+- [NeXus export plan](docs/nexus_export_plan.md)
+
+## 🧪 Worked examples
+
+- [`examples/notebook/calibration_resolution_minimal.ipynb`](examples/notebook/calibration_resolution_minimal.ipynb)
+  — one x-calibration and one resolution measurement by hand, with a comparison against the
+  pipeline products. See [docs/minimal_example.md](docs/minimal_example.md) before you run it.
+- `examples/ploomber_demo/` — the demo participant, its template, and the `pipeline.demo.yaml` inputs.
 
 
 ## 🤝 Contributing

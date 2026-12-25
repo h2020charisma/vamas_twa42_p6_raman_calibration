@@ -78,11 +78,10 @@ material (already x-calibrated — see [`docs/xcalibration.md`](xcalibration.md)
    (default) scales the measured y to unit max before fitting for numerical
    stability. If the fit fails or produces non-finite values, it falls back
    to `CustomPChipInterpolator` — a raw interpolation of the measured
-   points (the older, unfitted behavior). See
-   [`docs/flat_resolution_curves.md`](flat_resolution_curves.md)-adjacent
-   history: an earlier version pre-smoothed with Savitzky–Golay before this
-   analytic fit existed, which distorted amplitude and was dropped (see
-   git history of `spectraframe_ycalibrate.py`, "drop the savgol
+   points (the older, unfitted behavior). Earlier versions pre-smoothed
+   with Savitzky–Golay before this analytic fit existed, which distorted
+   amplitude and was dropped (see git history of
+   `spectraframe_ycalibrate.py`, "drop the savgol
    pre-smoothing of the SRM").
 3. **Compute the per-wavelength intensity factor** (`safe_factor`): the
    ratio of the certificate's true response to the (denoised) measured

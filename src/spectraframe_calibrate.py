@@ -8,7 +8,7 @@ from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
 from utils import (find_peaks, plot_si_peak, get_config_units, 
-                   load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason,
+                   load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_reference,
                    init_logging, toc_heading)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
@@ -156,7 +156,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         if laser_wl not in rc2const.NEON_WL:
             logger.warning(f"{key} {optical_path}: no reference Ne lines for {laser_wl} nm, not calibrated")
             continue
-        neon_wl = rc2const.NEON_WL[laser_wl]
+        neon_wl = get_neon_reference(_config, key, laser_wl)
         logger.debug(neon_wl)
         # these are reference Ne peaks
 

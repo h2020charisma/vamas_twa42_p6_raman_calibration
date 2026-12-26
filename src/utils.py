@@ -165,6 +165,13 @@ def get_config_prominence_coeff(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("prominence_coeff", {}).get(tag, 3)
 
 
+def get_neon_reference(_config, key, laser_wl):
+    """Neon reference lines (nm) of ramanchada2 without those in "neon_exclude" (nm, within 0.05 nm)."""
+    exclude = _config.get("templates", {}).get(key, {}).get("neon_exclude", [])
+    return {nm: intensity for nm, intensity in rc2const.NEON_WL[laser_wl].items()
+            if not any(abs(nm - line) < .05 for line in exclude)}
+
+
 def get_skip_reason(_config, key, step="calibration"):
     """Why a participant is left out: "skip": {"all": reason} or {"calibration": reason}.
 

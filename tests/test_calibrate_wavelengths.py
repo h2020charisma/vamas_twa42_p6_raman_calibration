@@ -72,6 +72,15 @@ def test_660_is_calibrated_and_an_unsupported_wavelength_is_skipped(tmp_path):
     assert calibrated.x[np.argmax(calibrated.y)] == pytest.approx(520.45, abs=2)  # 2 cm-1 grid
 
 
+def test_reference_lines_can_be_excluded():
+    config = {"templates": {"SET": {"neon_exclude": [811.85, 878.38]}}}
+    full = rc2const.NEON_WL[785]
+    assert utils.get_neon_reference(config, "OTHER", 785) == full
+    lines = utils.get_neon_reference(config, "SET", 785)
+    assert {round(nm, 2) for nm in set(full) - set(lines)} == {811.85, 878.38}
+    assert len(rc2const.NEON_WL[785]) == len(lines) + 2  # the library list is not changed
+
+
 def test_neon_has_a_smaller_default_window_and_the_config_overrides_it():
     config = {"templates": {"SET": {"find_kw": {"ne": {"wlen": 10, "width": 2}}}}}
     assert utils.get_config_findkw(config, "OTHER", "ne") == {"wlen": 50, "width": 1}

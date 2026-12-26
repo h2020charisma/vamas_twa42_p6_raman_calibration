@@ -101,9 +101,7 @@ def loaded(env, config, args):
               f" | peaks {strongest(s)}")
 
 
-def _neon_job(x, y, nm, wl, wlen, width, noise=3):
-    import ramanchada2.misc.constants as rc2const
-    import utils  # noqa: F401  registers the 660 nm lines
+def _neon_job(x, y, nm, wl, lines, wlen, width, noise=3):
     from ramanchada2.protocols.calibration.xcalibration import fit_peaks, match_peaks
     from ramanchada2.spectrum import Spectrum
     raw = Spectrum(x=x, y=y)
@@ -115,7 +113,7 @@ def _neon_job(x, y, nm, wl, wlen, width, noise=3):
     fits, pos = fit_peaks(spe, find_kw, {}, should_fit=True)
     kept, tol = np.array(list(pos)), max(3 * np.median(np.diff(spe.x)), .25)
     lost = [round(float(p), 1) for p in strong if abs(kept - p).min() > tol]
-    *_, df = match_peaks(pos, rc2const.NEON_WL[wl], "nm", match_method="qargmin2d")
+    *_, df = match_peaks(pos, lines, "nm", match_method="qargmin2d")
     good = df[df["inlier_mask"].astype(bool)]
     diff = good["spe"] - good["reference"]
     curve = np.polyval(np.polyfit(good["spe"], diff, 2), good["spe"]) if len(good) > 3 else diff.mean()
@@ -126,7 +124,7 @@ def _neon_job(x, y, nm, wl, wlen, width, noise=3):
 
 
 def neon(env, config, args):
-    from utils import get_config_units
+    from utils import get_config_units, get_neon_reference
     nm = get_config_units(config, args.key, "neon") == "nm"
     _, sub = loaded_spectra(env, args.key)
     with ProcessPoolExecutor(6) as pool:
@@ -134,8 +132,9 @@ def neon(env, config, args):
         for (op, wl), g in sub[sub["sample"] == env["ne_tag"]].groupby(["optical_path", "laser_wl"]):
             merged = g[g["overexposed"] == "HDR_MERGE"]
             s = (merged if len(merged) else g)["spectrum"].iloc[0]
-            for wlen, width, noise in ((20, 1, 3), (50, 1, 3), (100, 1, 3), (50, 2, 3), (50, 1, 10), (50, 1, 30)):
-                jobs[pool.submit(_neon_job, s.x, s.y, nm, int(wl), wlen, width, noise)] = f"{op} {wl}"
+            lines = get_neon_reference(config, args.key, int(wl))
+            for wlen, width, noise in ((20, 1, 3), (50, 1, 3), (100, 1, 3), (50, 2, 3), (50, 1, 10), (50, 1, 30), (50, 1, 100)):
+                jobs[pool.submit(_neon_job, s.x, s.y, nm, int(wl), lines, wlen, width, noise)] = f"{op} {wl}"
         for job in as_completed(jobs):
             print(jobs[job], job.exception() or job.result(), flush=True)
 
@@ -144,7 +143,7 @@ def xcal(env, config, args):
     from utils import load_calibration_model
     _, sub = loaded_spectra(env, args.key)
     for folder in sorted(glob.glob(os.path.join(env["config_output"], f"processed_*{args.run}*", args.key))):
-        (models,) = glob.glob(os.path.join(folder, "calmodels-*")) or (None,)
+        models = max(glob.glob(os.path.join(folder, "calmodels-*")), key=os.path.getmtime, default=None)
         if models is None:
             continue
         print("==", os.path.basename(os.path.dirname(folder)))

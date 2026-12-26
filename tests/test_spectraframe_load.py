@@ -136,8 +136,12 @@ def test_trim_axes_is_applied_at_load_and_before_the_hdr_merge(load_stage):
     ({"boundaries": [400, 1800], "optical_paths": {"OP1": [500, 1500]}}, "S0B", {}, (500, 1500)),
     ({"optical_paths": {"OP2": [500, 1500]}}, "S0B", {}, (100, 1999)),
     ({"boundaries": [400, 1800]}, "Neon", {"neon": "nm"}, (100, 1999)),
+    ({"boundaries": {"neon": [400, 1800]}}, "Neon", {}, (400, 1800)),
+    ({"boundaries": {"neon": [400, 1800]}}, "TiPS_Ti", {}, (100, 1999)),
+    ({"optical_paths": {"OP1": {"neon": [500, 1500]}}}, "Neon", {}, (500, 1500)),
+    ({"boundaries": [400, 1800], "optical_paths": {"OP1": {"neon": [500, 1500]}}}, "S0B", {}, (100, 1999)),
 ])
-def test_trim_range_per_optical_path(trim, sample, units, expected):
+def test_trim_range_per_sample_and_optical_path(trim, sample, units, expected):
     row = {"spectrum": Spectrum(x=X, y=RATE), "optical_path": "OP1", "sample": sample}
     x = utils.trim_axes(row, {"preprocess": {"trim_axes": trim}, "units": units}).x
     assert (x.min(), x.max()) == pytest.approx(expected, abs=1)

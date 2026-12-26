@@ -305,16 +305,22 @@ def get_xunit(sample, config):
     return config.get("units", {}).get(sample.lower(), "cm-1")
 
 
-def get_boundaries(optical_path, config):
-    """Range of preprocess/trim_axes, for this optical path if it has its own; None: no trimming."""
+def get_boundaries(sample, optical_path, config):
+    """Range of preprocess/trim_axes for a sample; None: no trimming.
+
+    The optical path's own setting is used if there is one, otherwise "boundaries".
+    Either is one range for all samples or a dict of ranges by lower case sample
+    name, and then the samples that are not listed are not trimmed.
+    """
     trim = config.get("preprocess", {}).get("trim_axes", {})
-    return trim.get("optical_paths", {}).get(optical_path, trim.get("boundaries"))
+    boundaries = trim.get("optical_paths", {}).get(optical_path, trim.get("boundaries"))
+    return boundaries.get(sample.lower()) if isinstance(boundaries, dict) else boundaries
 
 
 def trim_axes(row, config):
-    """Spectrum of a template row cut to the range set for its participant (cm-1 axes only)."""
+    """Spectrum of a template row cut to the range set for its sample (cm-1 axes only)."""
     spe = row["spectrum"]
-    boundaries = get_boundaries(row["optical_path"], config)
+    boundaries = get_boundaries(row["sample"], row["optical_path"], config)
     if boundaries is None or not isinstance(spe, Spectrum) or get_xunit(row["sample"], config) != "cm-1":
         return spe
     return spe.trim_axes(method="x-axis", boundaries=tuple(boundaries))

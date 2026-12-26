@@ -28,6 +28,15 @@ cd src && uv run ploomber build --dry-run
 cd src && uv run ploomber task spectraframe_P6_0101     # run one task
 ```
 
+- **Run the pipeline as it is, as a ploomber job** through `uv`, from `src/`, with the user's `env.yaml` and
+  its configured output folder. No stray scripts, no temporary env files, no temporary or extra output
+  folders.
+- **Do not run the whole pipeline unless asked; it takes hours.** For one participant run only its tasks:
+  `uv run ploomber build --partially spectracal_P6_0602 --skip-upstream`, the same for `spectraframe_`
+  (first), `spectracaly_` and `spectrares_`. For a faster test add `--env--fit_ne_peaks False` (no Ne peak
+  fitting; results go to their own `processed_False_*` folder).
+- Before running it for a new participant, add the participant to `config_pipeline.json` (in
+  `config_root`) and to `dataset_key` / `calibration_key` in `env.yaml`.
 - Ploomber commands must be run **from the `src/` directory** (that's where `pipeline.yaml` and
   `env.yaml` live).
 - Testing/linting is aspirational: `CONTRIBUTING.md` documents `pytest`, `black`, `flake8`,

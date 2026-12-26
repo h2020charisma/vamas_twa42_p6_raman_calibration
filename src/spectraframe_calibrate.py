@@ -148,6 +148,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
         # False should be used for testing only . Fitting may take a while .
 
+        if laser_wl not in rc2const.NEON_WL:
+            logger.warning(f"{key} {optical_path}: no reference Ne lines for {laser_wl} nm, not calibrated")
+            continue
         neon_wl = rc2const.NEON_WL[laser_wl]
         logger.debug(neon_wl)
         # these are reference Ne peaks

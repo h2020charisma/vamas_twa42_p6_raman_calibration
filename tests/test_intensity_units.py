@@ -1,0 +1,123 @@
+"""intensity_units in config_pipeline.json: spectra delivered in counts per second.
+
+HDR merge (spectraframe_load.py) and twinning divide by integration_time_ms, so
+the load stage has to hand them counts whatever the participant delivered. The
+stage is a Ploomber notebook-script and is executed with injected parameters.
+"""
+import json
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
+from ramanchada2.spectrum import Spectrum  # noqa: E402
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+
+import utils  # noqa: E402
+
+X = np.arange(100.0, 2000.0, 1.0)
+ADC_MAX = 60000.0
+
+
+def _line(x0, rate):
+    return rate * np.exp(-((X - x0) / 4) ** 2)
+
+
+# counts per second: a strong line that saturates the long exposure, and a weak one
+RATE = _line(600, 20000) + _line(1500, 300)
+DARK = 50.0
+TIMES = {"short": 1000, "long": 10000}
+
+
+def _write_data(folder, units):
+    """Two neon exposures of the same lamp, each with its background."""
+    rows = []
+
+    def add(name, background, time_ms, counts):
+        y = counts / (time_ms / 1000) if units == "cps" else counts
+        np.savetxt(folder / f"{name}.txt", np.column_stack([X, y]), fmt="%.6f")
+        rows.append({"sample": "Neon", "measurement": len(rows), "file_name": str(folder / f"{name}.txt"),
+                     "background": background, "overexposed": "NO", "optical_path": "OP1",
+                     "laser_wl": 532, "integration_time_ms": time_ms, "exposure": name.split("_")[0]})
+
+    for name, time_ms in TIMES.items():
+        seconds = time_ms / 1000
+        add(name, "BACKGROUND_NOT_SUBTRACTED", time_ms,
+            np.minimum((RATE + DARK) * seconds, ADC_MAX))
+        add(f"{name}_bkg", "BACKGROUND_ONLY", time_ms, np.full_like(X, DARK * seconds))
+    return pd.DataFrame(rows)
+
+
+@pytest.fixture
+def load_stage(tmp_path, monkeypatch):
+    def _run(delivered, configured=None):
+        folder = tmp_path / f"{delivered}_{configured}"
+        folder.mkdir()
+        rows = _write_data(folder, delivered)
+        monkeypatch.setattr(utils, "read_template", lambda *args, **kwargs: rows)
+        entry = {"template": "t.xlsx", "path": ".", "exclude_cols": [
+            "measurement", "file_name", "background", "source", "overexposed"]}
+        if configured:
+            entry["intensity_units"] = configured
+        (folder / "config.json").write_text(json.dumps({"templates": {"KEY": entry}}))
+        injected = {
+            "product": {name: str(folder / "out" / f"load.{name}") for name in ("h5", "xlsx")},
+            "config_templates": "config.json", "config_root": str(folder), "key": "KEY",
+        }
+        head, body = (SRC / "spectraframe_load.py").read_text(encoding="utf-8").split("\n# -\n", 1)
+        exec(compile(f"{head}\nglobals().update(_injected)\n{body}", "spectraframe_load.py", "exec"),
+             {"__name__": "load_stage", "_injected": injected})
+        df = pd.read_hdf(injected["product"]["h5"], key="templates_read")
+        return df.loc[df["background"] == "BACKGROUND_SUBTRACTED"]
+
+    return _run
+
+
+def _hdr(df):
+    (spe,) = df.loc[df["overexposed"] == "HDR_MERGE", "spectrum"]
+    return spe
+
+
+def _line_ratio(spe):
+    return spe.y[np.argmin(abs(X - 600))] / spe.y[np.argmin(abs(X - 1500))]
+
+
+def test_counts_and_cps_give_the_same_spectra_and_hdr_merge(load_stage):
+    counts, cps = load_stage("counts"), load_stage("cps", "cps")
+    assert len(counts) == len(cps) == 3  # two exposures and their HDR merge
+    for a, b in zip(counts["spectrum"], cps["spectrum"]):
+        np.testing.assert_allclose(a.y, b.y, rtol=1e-3, atol=1e-3)
+    assert _line_ratio(_hdr(cps)) == pytest.approx(20000 / 300, rel=0.01)
+
+
+def test_undeclared_cps_distorts_the_hdr_merge(load_stage):
+    """The reason for the setting: the merge divides by the time a second time."""
+    ratio = _line_ratio(_hdr(load_stage("cps")))
+    assert ratio == pytest.approx(10 * 20000 / 300, rel=0.01)
+
+
+def test_units_default_to_counts_and_a_typo_is_an_error():
+    def units(**entry):
+        return utils.get_config_intensity_units({"templates": {"KEY": entry}}, "KEY")
+
+    assert units() == "counts"
+    assert units(intensity_units="cps") == "cps"
+    with pytest.raises(ValueError, match="KEY.*CPS"):
+        units(intensity_units="CPS")
+
+
+@pytest.mark.parametrize("time_ms, factor", [(12000, 12), ("500", 0.5), (np.nan, 1), (0, 1)])
+def test_conversion_needs_an_integration_time(time_ms, factor):
+    row = {"spectrum": Spectrum(x=X, y=RATE), "integration_time_ms": time_ms, "file_name": "a.txt"}
+    np.testing.assert_allclose(utils.intensity_to_counts(row).y, RATE * factor)
+
+
+def test_rows_without_a_spectrum_are_kept():
+    assert utils.intensity_to_counts({"spectrum": None, "integration_time_ms": 1, "file_name": "a"}) is None

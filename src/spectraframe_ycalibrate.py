@@ -57,6 +57,9 @@ def main(df, calmodel_path, config):
     for group_keys, op_data in grouped_df:
         laser_wl = group_keys[0]
         optical_path = group_keys[1]
+        if str(laser_wl) not in certificates.config_certs:
+            logger.warning(f"{laser_wl} {optical_path}: no intensity certificates for this wavelength")
+            continue
         certs = certificates.get_certificates(wavelength=laser_wl)
         for cert in certs:
             matching_row = op_data.loc[(op_data["sample"] == cert) | (op_data["sample"] == cert.replace("EL0", "ELO")) ]

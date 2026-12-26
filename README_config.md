@@ -34,6 +34,7 @@ Maps datasets to: Metadata template file and data directory
             "units" : {
                 "neon" : "nm"
             },
+            "intensity_units" : "counts",
             "find_kw" : {
                 "si" :  {"wlen": 10, "width": 1} 
             },            
@@ -55,6 +56,7 @@ Maps datasets to: Metadata template file and data directory
 - **Data directory**: Where raw and intermediate data files are stored.
 - **Notes**: Provides context on data quality, missing or inconsistent files, and special handling instructions.
 - **Excluded metadata columns**: Specifies columns to ignore during analysis to avoid irrelevant or noisy data.
+- **Intensity units** (`intensity_units`): `counts` (default) or `cps` if the instrument software has already divided the spectra by the exposure time. `cps` spectra are multiplied by `integration_time_ms`/1000 in `spectraframe_load.py`, because the HDR merge and the twinning divide by the integration time themselves. `integration_time_ms` has to be the total over all accumulations. To check a dataset, compare two exposures of the same sample: counts grow with the exposure time, `cps` do not.
 - **Preprocessing actions**: Includes optional data cleaning or transformations, such as axis trimming.
 - **Calibration tweaks**: Allows fine-tuning of peak detection parameters to accommodate dataset-specific characteristics.
 

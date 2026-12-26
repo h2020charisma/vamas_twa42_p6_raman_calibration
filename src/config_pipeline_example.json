@@ -8,7 +8,8 @@
             },
             "units" : {
                 "neon" : "nm"
-            }
+            },
+            "intensity_units" : "cps"
 
 		},
 		"06": {

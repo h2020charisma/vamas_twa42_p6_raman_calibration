@@ -1,7 +1,7 @@
 from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 from utils import (
     read_template, load_config, is_in_skip, 
-    get_config_excludecols,
+    get_config_excludecols, get_config_intensity_units, intensity_to_counts,
     metadata_cleanup, load_spectrum_df,
     unicode_unit, get_xunit
 )
@@ -170,6 +170,11 @@ for index, row in df_bkg_notsubtracted.iterrows():
 if new_rows:  # Only concatenate if there are new rows to add
     new_df = pd.DataFrame(new_rows)  # Convert list of rows to DataFrame
     df = pd.concat([df, new_df], ignore_index=True)  # Append all at once
+
+# After the background subtraction, because a background may have another integration time
+if get_config_intensity_units(_config, key) == "cps" and "spectrum" in df.columns:
+    toc_heading("Intensity converted from counts per second to counts", "p")
+    df["spectrum"] = df.apply(intensity_to_counts, axis=1)
 
 df.to_hdf(product["h5"], key='templates_read', mode='w')
 df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)    

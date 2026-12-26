@@ -9,6 +9,8 @@ import numpy as np
 from sklearn.cluster import SpectralBiclustering
 from IPython.display import display, Markdown, HTML
 import re
+import ramanchada2.misc.constants as rc2const
+from ramanchada2.misc.utils.ramanshift_to_wavelength import _create_dict_for_laser
 from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 from ramanchada2.protocols.calibration.ycalibration import (
     YCalibrationComponent, YCalibrationCertificate, CertificatesDict)
@@ -17,6 +19,12 @@ import sys
 
 
 logger = logging.getLogger(__name__)
+
+
+# ramanchada2 selects its Ne reference lines (nm) for 514, 532, 633 and 785 nm lasers.
+# Same line list and selection for 660 nm, until ramanchada2 includes it.
+rc2const.NEON_WL.setdefault(
+    660, _create_dict_for_laser(660, raman_range=(-500, 3500), peaks=rc2const.ne_peaks_cwa[0]))
 
 
 def load_config(path):
@@ -104,6 +112,33 @@ def is_in_skip(_config, key, filename):
 
 def get_config_units(_config, key, tag="neon"):
     return _config.get("templates", {}).get(key, {}).get("units", {}).get(tag, "cm-1")
+
+
+INTENSITY_UNITS = ("counts", "cps")
+
+
+def get_config_intensity_units(_config, key):
+    """Units of the delivered intensities: "counts" (default) or "cps", counts per second."""
+    units = _config.get("templates", {}).get(key, {}).get("intensity_units", INTENSITY_UNITS[0])
+    if units not in INTENSITY_UNITS:
+        raise ValueError(f"{key}: intensity_units is {units!r}, expected one of {INTENSITY_UNITS}")
+    return units
+
+
+def intensity_to_counts(row):
+    """Spectrum of a template row given in counts per second, converted to counts.
+
+    HDR merge and twinning divide by integration_time_ms, so they need counts.
+    Without a valid integration time the spectrum is returned unchanged.
+    """
+    spe = row["spectrum"]
+    if not isinstance(spe, Spectrum):
+        return spe
+    time_ms = parse_numeric_value(row["integration_time_ms"])
+    if not time_ms > 0:
+        logger.warning(f"{row['file_name']}: no integration time, intensity left in counts per second")
+        return spe
+    return spe * (time_ms / 1000)
 
 
 def get_config_excludecols(_config, key):

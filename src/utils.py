@@ -299,8 +299,19 @@ def get_xunit(sample, config):
     return config.get("units", {}).get(sample.lower(), "cm-1")
 
 
-def get_boundaries(sample, config):
-    return config.get("preprocess", {}).get("trim_axes", {}).get("boundaries", [100,3500])
+def get_boundaries(optical_path, config):
+    """Range of preprocess/trim_axes, for this optical path if it has its own; None: no trimming."""
+    trim = config.get("preprocess", {}).get("trim_axes", {})
+    return trim.get("optical_paths", {}).get(optical_path, trim.get("boundaries"))
+
+
+def trim_axes(row, config):
+    """Spectrum of a template row cut to the range set for its participant (cm-1 axes only)."""
+    spe = row["spectrum"]
+    boundaries = get_boundaries(row["optical_path"], config)
+    if boundaries is None or not isinstance(spe, Spectrum) or get_xunit(row["sample"], config) != "cm-1":
+        return spe
+    return spe.trim_axes(method="x-axis", boundaries=tuple(boundaries))
 
 
 def plot_spectra_heatmaps(y_original, y_calibrated, wavelength, ids, tag):

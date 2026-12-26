@@ -1,4 +1,4 @@
-"""intensity_units in config_pipeline.json: spectra delivered in counts per second.
+"""spectraframe_load.py with intensity_units and trim_axes set in config_pipeline.json.
 
 HDR merge (spectraframe_load.py) and twinning divide by integration_time_ms, so
 the load stage has to hand them counts whatever the participant delivered. The
@@ -57,13 +57,13 @@ def _write_data(folder, units):
 
 @pytest.fixture
 def load_stage(tmp_path, monkeypatch):
-    def _run(delivered, configured=None):
+    def _run(delivered, configured=None, **options):
         folder = tmp_path / f"{delivered}_{configured}"
         folder.mkdir()
         rows = _write_data(folder, delivered)
         monkeypatch.setattr(utils, "read_template", lambda *args, **kwargs: rows)
         entry = {"template": "t.xlsx", "path": ".", "exclude_cols": [
-            "measurement", "file_name", "background", "source", "overexposed"]}
+            "measurement", "file_name", "background", "source", "overexposed"], **options}
         if configured:
             entry["intensity_units"] = configured
         (folder / "config.json").write_text(json.dumps({"templates": {"KEY": entry}}))
@@ -121,3 +121,23 @@ def test_conversion_needs_an_integration_time(time_ms, factor):
 
 def test_rows_without_a_spectrum_are_kept():
     assert utils.intensity_to_counts({"spectrum": None, "integration_time_ms": 1, "file_name": "a"}) is None
+
+
+def test_trim_axes_is_applied_at_load_and_before_the_hdr_merge(load_stage):
+    trimmed = load_stage("counts", preprocess={"trim_axes": {"boundaries": [400, 1800]}})
+    assert len(trimmed) == 3
+    for spe in trimmed["spectrum"]:
+        assert spe.x.min() >= 400 and spe.x.max() <= 1800 and len(spe.x) > 1390
+
+
+@pytest.mark.parametrize("trim, sample, units, expected", [
+    ({"boundaries": [400, 1800]}, "S0B", {}, (400, 1800)),
+    ({"optical_paths": {"OP1": [500, 1500]}}, "S0B", {}, (500, 1500)),
+    ({"boundaries": [400, 1800], "optical_paths": {"OP1": [500, 1500]}}, "S0B", {}, (500, 1500)),
+    ({"optical_paths": {"OP2": [500, 1500]}}, "S0B", {}, (100, 1999)),
+    ({"boundaries": [400, 1800]}, "Neon", {"neon": "nm"}, (100, 1999)),
+])
+def test_trim_range_per_optical_path(trim, sample, units, expected):
+    row = {"spectrum": Spectrum(x=X, y=RATE), "optical_path": "OP1", "sample": sample}
+    x = utils.trim_axes(row, {"preprocess": {"trim_axes": trim}, "units": units}).x
+    assert (x.min(), x.max()) == pytest.approx(expected, abs=1)

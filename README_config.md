@@ -57,7 +57,7 @@ Maps datasets to: Metadata template file and data directory
 - **Notes**: Provides context on data quality, missing or inconsistent files, and special handling instructions.
 - **Excluded metadata columns**: Specifies columns to ignore during analysis to avoid irrelevant or noisy data.
 - **Intensity units** (`intensity_units`): `counts` (default) or `cps` if the instrument software has already divided the spectra by the exposure time. `cps` spectra are multiplied by `integration_time_ms`/1000 in `spectraframe_load.py`, because the HDR merge and the twinning divide by the integration time themselves. `integration_time_ms` has to be the total over all accumulations. To check a dataset, compare two exposures of the same sample: counts grow with the exposure time, `cps` do not.
-- **Preprocessing actions**: Includes optional data cleaning or transformations, such as axis trimming.
+- **Preprocessing actions**: `preprocess.trim_axes` cuts the spectra to `boundaries` (cm⁻¹) in `spectraframe_load.py`, before the HDR merge and the calibration. `"optical_paths": {"OP1": [400, 3500]}` next to or instead of `boundaries` sets the range of a single optical path. Without either, nothing is trimmed; spectra with an axis in other `units` are not trimmed.
 - **Calibration tweaks**: Allows fine-tuning of peak detection parameters to accommodate dataset-specific characteristics.
 
 ### 🔑 Role of key in the Pipeline

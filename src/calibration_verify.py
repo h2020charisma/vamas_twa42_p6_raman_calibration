@@ -2,7 +2,6 @@ import os
 import pandas as pd
 from IPython.display import display
 import matplotlib.pyplot as plt
-from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 from utils import (find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, plot_biclustering, plot_spectra_heatmaps)
@@ -13,7 +12,7 @@ import traceback
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible,
     get_config_units, init_logging,
-    load_ycalibration_models, trim_sample, calibrate_sample
+    load_calmodel_file, load_ycalibration_models, trim_sample, calibrate_sample
     )
 from pathlib import Path
 
@@ -136,7 +135,7 @@ for key in upstream["spectracal_*"].keys():
         tags = os.path.basename(modelfile).replace(".pkl", "").split("_")
         optical_path = tags[2]
         laser_wl = int(tags[1])
-        calmodel = CalibrationModel.from_file(os.path.join(folder_path, modelfile))
+        calmodel = load_calmodel_file(os.path.join(folder_path, modelfile))
 
         if mode == "xy":
             ycalmodels = load_ycalibration_models(laser_wl, optical_path, folder_path_ycal)

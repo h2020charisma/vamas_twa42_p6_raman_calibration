@@ -12,7 +12,6 @@ import traceback
 from pathlib import Path
 
 import pandas as pd
-from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 from ramanchada2.protocols.calibration.serialization import export_nexus_calibration
 
 from nexus_export import (
@@ -23,7 +22,7 @@ from nexus_export import (
     select_neon_spectrum,
     select_silicon_spectrum,
 )
-from utils import get_config_units, init_logging, load_config
+from utils import get_config_units, init_logging, load_calmodel_file, load_config
 
 # + tags=["parameters"]
 product = None
@@ -78,7 +77,7 @@ def export_one_calibration(df, config, calmodels_dir, ycalmodels_dir, nexus_dir,
     spe_sil = select_silicon_spectrum(op_data, si_tag)
 
     calmodel_path = os.path.join(calmodels_dir, f"calmodel_{laser_wl}_{optical_path}.pkl")
-    calmodel = CalibrationModel.from_file(calmodel_path)
+    calmodel = load_calmodel_file(calmodel_path)
 
     ycal_components = _load_ycal_components(ycalmodels_dir, laser_wl, optical_path)
     ycal_component = ycal_components[0] if ycal_components else None

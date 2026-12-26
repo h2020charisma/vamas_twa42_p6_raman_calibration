@@ -1,5 +1,6 @@
 import pandas as pd
 import glob
+import inspect
 import os.path
 import json
 import pickle
@@ -456,14 +457,25 @@ def plot_spectra_heatmaps1(y_original, y_calibrated, wavelength, ids, tag):
     plt.show()
 
 
+def load_calmodel_file(path):
+    """Load a calibration model that this pipeline saved as a pickle.
+
+    ramanchada2 after 1.5.0 loads pickles only with allow_pickle=True, an argument that
+    1.5.0 does not have. Use this only for the pipeline's own files: loading a pickle can
+    run any code its author put in it.
+    """
+    if "allow_pickle" in inspect.signature(CalibrationModel.from_file).parameters:
+        return CalibrationModel.from_file(path, allow_pickle=True)
+    return CalibrationModel.from_file(path)
+
+
 def load_calibration_model(laser_wl, optical_path, calmodel_path):
     logger.info("load_calibration_model")
     pkl_files = [file for file in os.listdir(calmodel_path) if file.endswith(".pkl")]
     for modelfile in pkl_files:
         tags = os.path.basename(modelfile).replace(".pkl", "").split("_")
         if optical_path == tags[2] and laser_wl == int(tags[1]):
-            return CalibrationModel.from_file(
-                os.path.join(calmodel_path, modelfile))
+            return load_calmodel_file(os.path.join(calmodel_path, modelfile))
     return None
 
 

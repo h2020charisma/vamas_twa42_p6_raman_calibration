@@ -37,9 +37,9 @@ of the config entry and in the report to the user.
 Copy a similar entry: `template`, `path`, `notes`, `exclude_cols`. Spectra are paired with their background by all
 columns that are NOT in `exclude_cols`, so list whatever differs between the two (usually power, temperature,
 humidity, overexposed) but keep `integration_time_ms`. Options are documented in `README_config.md`:
-`units`, `intensity_units`, `preprocess.trim_axes`, `find_kw`, `prominence_coeff`, `background.skip`.
+`units`, `intensity_units`, `preprocess.trim_axes`, `find_kw`, `prominence_coeff`, `skip_files`, `background.skip`.
 Edit the JSON as text (keep the line endings and other entries) and compare the parsed result with the old one.
-Add the key at the END of `dataset_key` and, if it has Neon and silicon, `calibration_key` in `env.yaml`: the
+Add the key at the END of `dataset_key` and, only if it has Neon and silicon under one optical path, `calibration_key` in `env.yaml`: the
 position in the list is part of the product file names.
 
 `CHECK template KEY`: no missing files, no file used twice, nothing left on disk, optical paths have a wavelength.
@@ -76,6 +76,8 @@ If it is not good, `CHECK neon KEY` compares options in memory:
 | many groups, slow, doubtful matches, or `Improper input ... N must not exceed M` | noise peaks are fitted, typical for finely sampled or HDR spectra | `prominence_coeff` 10-30 |
 | a side peak is matched instead of the strong line | one-pixel peak | `width` 2, only if real lines are wider than 2 points |
 | a few wrong pairs where reference lines are close | common offset, laser not at its nominal wavelength | `cluster`, or remove the cause above |
+| one Neon line has an impossible shape after the HDR merge | two spectra with the same exposure time and different intensity | `skip_files` for the weaker one |
+| the task takes minutes after "Find & match calibrated Ne peaks" | noise is fitted in the silicon spectrum | `prominence_coeff` for `si` |
 | distortion at the low end | axis not linear there | trim `neon` only |
 
 `wlen` and `width` are in data points, so what works depends on the sampling. Change one option, rerun, check again,

@@ -26,7 +26,7 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
-from utils import (get_config_findkw, get_config_units, init_logging,
+from utils import (get_config_findkw, get_config_prominence_coeff, get_config_units, init_logging,
                    load_calibration_model, load_config, toc_heading)
 
 # + tags=["parameters"]
@@ -155,6 +155,7 @@ def main(df, calmodel_path, _config):
                 calcite_units=get_config_units(_config, key, tag=calcite_tag.lower()),
                 find_kw=dict(get_config_findkw(_config, key, "ne")),
                 calcite_find_kw=dict(get_config_findkw(_config, key, calcite_tag.lower())),
+                prominence_coeff=get_config_prominence_coeff(_config, key, "ne"),
                 curve_fit_degree=curve_fit_degree,
                 title=entry_id,
             )

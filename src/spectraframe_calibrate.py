@@ -8,7 +8,8 @@ from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
 from utils import (find_peaks, plot_si_peak, get_config_units, 
-                   load_config, get_config_findkw, init_logging)
+                   load_config, get_config_findkw, get_config_prominence_coeff,
+                   init_logging)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
     compare_before_after_calibration,
@@ -166,7 +167,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             calmodel1 = CalibrationModel(laser_wl)
             calmodel1.nonmonotonic = "drop"
             # create CalibrationModel class. it does not derive a curve at this moment!
-            calmodel1.prominence_coeff = 3
+            calmodel1.prominence_coeff = get_config_prominence_coeff(_config, key, "ne")
             find_kw["prominence"] = spe_neon.y_noise_MAD() * calmodel1.prominence_coeff
 
             model_neon1 = calmodel1.derive_model_curve(

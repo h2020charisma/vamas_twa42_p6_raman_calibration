@@ -71,6 +71,8 @@ def read_template(_path_excel, path_spectra="", subfolders={}, cleanup=False):
     else:
         df.columns = _FILES_SHEET_COLUMNS + df.columns[len(_FILES_SHEET_COLUMNS):].tolist()
         # Rename only the first few columns
+    # some participants separate the samples with empty rows
+    df = df.dropna(subset=['file_name']).reset_index(drop=True)
     df['file_name'] = df['file_name'].str.strip()
     #df['file_name'] = df['file_name'].apply(lambda f: os.path.join(path_spectra,f))
     df['file_name'] = df.apply(
@@ -156,6 +158,12 @@ def get_config_findkw(_config, key, tag="si"):
     """
     default = {"wlen": 50 if tag == "ne" else 200, "width": 1}
     return _config.get("templates", {}).get(key, {}).get("find_kw", {}).get(tag, default)
+
+
+def get_config_prominence_coeff(_config, key, tag="ne"):
+    """Peaks less prominent than this many times the noise (MAD) are ignored."""
+    return _config.get("templates", {}).get(key, {}).get("prominence_coeff", {}).get(tag, 3)
+
 
 def get_config_fitkw(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("fit_kw", {}).get(tag, {'profile': 'Gaussian', 'vary_baseline': False})

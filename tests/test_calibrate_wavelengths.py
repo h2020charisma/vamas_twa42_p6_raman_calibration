@@ -76,3 +76,9 @@ def test_neon_has_a_smaller_default_window_and_the_config_overrides_it():
     assert utils.get_config_findkw(config, "OTHER", "ne") == {"wlen": 50, "width": 1}
     assert utils.get_config_findkw(config, "OTHER", "si") == {"wlen": 200, "width": 1}
     assert utils.get_config_findkw(config, "SET", "ne") == {"wlen": 10, "width": 2}
+
+
+def test_noise_threshold_of_neon_can_be_set():
+    config = {"templates": {"SET": {"prominence_coeff": {"ne": 30}}}}
+    assert utils.get_config_prominence_coeff(config, "OTHER") == 3
+    assert utils.get_config_prominence_coeff(config, "SET") == 30

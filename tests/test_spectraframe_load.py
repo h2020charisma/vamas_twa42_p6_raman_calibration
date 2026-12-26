@@ -145,3 +145,18 @@ def test_trim_range_per_sample_and_optical_path(trim, sample, units, expected):
     row = {"spectrum": Spectrum(x=X, y=RATE), "optical_path": "OP1", "sample": sample}
     x = utils.trim_axes(row, {"preprocess": {"trim_axes": trim}, "units": units}).x
     assert (x.min(), x.max()) == pytest.approx(expected, abs=1)
+
+
+def test_empty_rows_between_samples_are_ignored(tmp_path):
+    columns = [f"c{i}" for i in range(13)]
+    files = pd.DataFrame([["Neon", 1, "a.txt", "Background_Only", "NO", "OP1"] + [None] * 7,
+                          [None] * 13,
+                          ["S0B", 2, " b.txt", "Background_Only", "NO", "OP1"] + [None] * 7], columns=columns)
+    front = [["Organisation", "ORG"] + [None] * 5 + ["STUDY"] + [None] * 4] + [[None] * 12] * 3
+    front += [[f"h{i}" for i in range(12)], ["OP1", "make", "model", 785] + [None] * 8]
+    with pd.ExcelWriter(tmp_path / "t.xlsx") as xls:
+        files.to_excel(xls, sheet_name="Files sheet", index=False)
+        pd.DataFrame(front).to_excel(xls, sheet_name="Front sheet", index=False, header=False)
+    df = utils.read_template(tmp_path / "t.xlsx", path_spectra="data")
+    assert [Path(f).name for f in df["file_name"]] == ["a.txt", "b.txt"]
+    assert list(df["laser_wl"]) == [785, 785] and list(df["provider"]) == ["ORG", "ORG"]

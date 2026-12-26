@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from ramanchada2.spectrum import Spectrum
 
+from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 from utils import (calibrate_sample, find_intensity_standards, get_config_units,
                    load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample)
 
@@ -23,9 +24,10 @@ NAMES = {"Neon": "Neon", "S0B": "silicon S0B", "S0N": "silicon S0N", "CAL": "cal
 GOOD, REMARKS, NOT_CALIBRATED = "Good", "Usable, with remarks", "Not calibrated"
 SUPPORTING = "Calibration spectra only"
 NOT_USED = "Not used"
-READY, NOT_READY, NOT_POSSIBLE = "data complete", "data incomplete", "not possible"
+READY, USABLE, NOT_READY, NOT_POSSIBLE = "data complete", "usable, with remarks", "data incomplete", "not possible"
 CALIBRATION_SAMPLES = [s for s in SAMPLES if not s.startswith("TiPS")]
 MIN_POWERS = 5  # CWA 18134, section 6.2
+MIN_USABLE_POWERS = 4  # twinning_min_powers of pipeline.twinning.yaml
 CALCITE = 1085.9
 # CWA 18133 Table 3: SNR = (S - B) / N of the peaks to be analysed
 SNR_MIN, SNR_IDEAL = 8, 100
@@ -126,8 +128,46 @@ def corrected_pst_ratio(subtracted, calmodel, ycalmodel):
 
     def ratio(s):
         a, b = (s.y[abs(s.x - v) < 8] for v in (1602.3, 1001.4))
-        return float(a.max() / b.max()) if len(a) and len(b) else np.nan
+        return float(a.max() / b.max()) if len(a) and len(b) and b.max() != 0 else np.nan
     return ratio(xcal), ratio(xycal)
+
+
+def intensity_factor(ycalmodel, x):
+    """Factor of the intensity correction at x, relative to 1000 cm-1."""
+    def factor(v):
+        return np.asarray(ycalmodel.ref.Y(v), float) / np.asarray(ycalmodel.model(v), float)
+    return factor(np.asarray(x, float)) / factor(np.array([1000.]))[0]
+
+
+def compare_intensity_standards(subtracted, calmodel, ycalmodels, shifts=(300, 640, 1600, 2000, 2500, 3000)):
+    """One row per intensity standard of an optical path, to see if they agree.
+
+    fit_deviation_percent is the rms difference between the measured spectrum of the
+    standard and the curve fitted to it, relative to the maximum. It is large if the
+    spectrum does not have the shape described by the certificate. It is empty if the
+    fit failed and the measured spectrum itself is interpolated (column model).
+
+    Args:
+        ycalmodels: dict of certificate id and model
+    """
+    rows = []
+    for cert, model in ycalmodels.items():
+        spe = model.spe.trim_axes(method="x-axis", boundaries=model.ref.raman_shift)
+        interpolated = isinstance(model.model, CustomPChipInterpolator)
+        y = spe.y / np.max(np.abs(spe.y))
+        row = {"certificate": cert, "model": "interpolation" if interpolated else "fitted curve",
+               "fit_deviation_percent": np.nan if interpolated else
+               100 * float(np.sqrt(np.mean((y - model.model(spe.x)) ** 2)))}
+        lo, hi = max(model.ref.raman_shift[0], min(spe.x)), min(model.ref.raman_shift[1], max(spe.x))
+        for shift, value in zip(shifts, intensity_factor(model, shifts)):
+            row[f"factor_{shift}"] = value if lo <= shift <= hi else np.nan
+        try:
+            ratios = None if calmodel is None else corrected_pst_ratio(subtracted, calmodel, model)
+        except Exception:
+            ratios = None
+        row["pst_1602_1001_before"], row["pst_1602_1001_after"] = ratios or (np.nan, np.nan)
+        rows.append(row)
+    return pd.DataFrame(rows)
 
 
 def _unknown(value):
@@ -155,6 +195,9 @@ def _lost_files(raw, samples, all_lost):
 def twinning_needs(measured, subtracted, x_state, y_state, certificates):
     """State and missing data for twinning, CWA 18134: TiPS TiO2 at 5 or more known laser powers.
 
+    twinning.py uses the spectra as measured if there is no background, and MIN_USABLE_POWERS
+    are enough for it, so these are needed but do not make the twinning impossible.
+
     Args:
         measured: rows of the optical path as measured, without the background spectra
         subtracted: rows with subtracted background
@@ -167,31 +210,34 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates):
         needs.append("the wavenumber calibration")
     if y_state != "good":
         needs.append("the intensity calibration")
+    calibrated = not needs
     rows = tips if len(tips) else usable
     if not len(rows):
         return NOT_READY, needs + [f"TiPS TiO2 at {MIN_POWERS} or more laser powers, with background"]
+    overexposed = rows["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"])
     if not len(usable):
         needs.append("background of TiPS TiO2")
-    elif usable["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all():
-        needs.append("TiPS TiO2 that is not overexposed")
-    if len(tips) and not len(usable) and tips["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all():
+    if overexposed.all():
         needs.append("TiPS TiO2 that is not overexposed")
     percent, power, time = (rows[c].map(parse_numeric_value) if c in rows else pd.Series(np.nan, rows.index)
                             for c in ("laser_power_percent", "laser_power_mW", "integration_time_ms"))
     lit = (percent != 0) & (power != 0)
-    percent, power, time = percent[lit], power[lit], time[lit]
+    percent, power, time, overexposed = percent[lit], power[lit], time[lit], overexposed[lit]
     same_percent = percent.nunique() == 1 and power.max() > 1.5 * power.min()
-    count = percent.nunique() if percent.notna().any() and not same_percent else power.nunique()
-    if count < MIN_POWERS:
-        needs.append(f"TiPS TiO2 at {MIN_POWERS} or more laser powers (now {count})")
-    level = "laser_power_percent" if percent.notna().any() else "laser_power_mW"  # % is only a name
-    if len(usable) and usable[level].nunique() < min(count, MIN_POWERS) and not same_percent:
+    level = percent if percent.notna().any() and not same_percent else power  # % is only a name
+    if level.nunique() < MIN_POWERS:
+        needs.append(f"TiPS TiO2 at {MIN_POWERS} or more laser powers (now {level.nunique()})")
+    column = "laser_power_percent" if level is percent else "laser_power_mW"
+    if len(usable) and usable[column].map(parse_numeric_value).nunique() < min(level.nunique(), MIN_POWERS):
         needs.append("background of TiPS TiO2 for every exposure time and power")
     for name, bad in (("laser power in %", (percent.isna() & percent.notna().any()) | same_percent), ("laser power in mW", power.isna()),
                       ("exposure time", time.isna())):
         if bad.any():
             needs.append(f"{name} of " + ("TiPS TiO2" if bad.all() else f"{bad.sum()} of the {len(bad)} TiPS TiO2 spectra"))
-    return (NOT_READY if needs else READY), needs
+    if not needs:
+        return READY, needs
+    enough = level[power.notna() & time.notna() & ~overexposed].nunique() >= MIN_USABLE_POWERS
+    return (USABLE if calibrated and enough and not same_percent else NOT_READY), needs
 
 
 def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None, ycalmodels=None,
@@ -278,6 +324,10 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
             if model is not None:
                 bad.append("intensity calibration failed")
         else:
+            if len(standards) > 1:
+                chosen = getattr(getattr(models[0], "ref", None), "id", None)
+                numbers["intensity_standard"] = ", ".join(
+                    f"{c} (used)" if c == chosen else c for c in standards) + shared
             try:
                 ratios = corrected_pst_ratio(subtracted, model, models[0])
             except Exception:

@@ -125,6 +125,31 @@ one of another optical path with the same laser wavelength and grating
 `standard_optical_path` in the exported `.json` name its optical path.
 Differences between the objectives are then not corrected.
 
+## More than one intensity standard
+
+If an optical path has several standards (e.g. an LED and a NIST SRM),
+`spectraframe_ycalibrate.py` makes a model for each of them. The verification,
+the twinning, the status table and the slides use **one**: the
+`intensity_standard` of the participant in the pipeline configuration (see
+[`README_config.md`](../README_config.md)), otherwise the first by name.
+
+The report of the task compares the standards, and
+`ycalmodels/intensity_standards.csv` has one row for each:
+
+| Column | Meaning |
+|---|---|
+| `used` | the standard used by the next steps (read by `utils.load_ycalibration_models`) |
+| `model` | `fitted curve`, or `interpolation` of the measured spectrum if the fit failed |
+| `fit_deviation_percent` | rms difference between the measured spectrum and the curve fitted to it, relative to the maximum; empty for `interpolation` |
+| `factor_<shift>` | correction factor at this Raman shift, relative to 1000 cm⁻¹ |
+| `pst_1602_1001_before`, `_after` | polystyrene band ratio before and after the correction |
+
+Two good standards give similar factors. A large fit deviation means that the
+measured spectrum does not have the shape described by the certificate, e.g.
+because of additional light. The fitted curve is then wrong over the whole
+range and can come close to zero, where the correction turns noise into
+peaks. In this case prefer the other standard and give the reason in `notes`.
+
 ## Persistence
 
 - `pickle.dump(ycal, f)` — legacy full-object persistence (as used by

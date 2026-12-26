@@ -98,7 +98,7 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   `QhiTwinningComponent` subclass.
 - Per configured reference participant (`twinning_reference_key`) ×
   twinned participant, per laser wavelength / optical path, it: selects the
-  background-subtracted TiPS rows (sample tag `tips_sample_tag`), applies the
+  TiPS rows (sample tag `tips_sample_tag`), applies the
   x-cal and, in mode `xy`, the y-cal models saved by the calibration tasks with the
   code `calibration_verify.py` uses (`utils.trim_sample`, `utils.calibrate_sample`:
   pedestal, baseline, x, trim to the certified range, y), averages replicates, aligns
@@ -126,11 +126,17 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   reasons),
   regression & harmonization plots (`plots/`, incl. the §6.5(a) CF-corrected
   overlay), and `twinning_harmonized.h5` (CF-multiplied TiPS spectra).
-- Only ≥5 distinct power levels with calibrated-power-meter measured
-  `laser_power_mW` (§5/§6.2) can be twinned; everything else is reported as
+- Spectra with subtracted background are used where there are some. At laser powers
+  without a background the spectra are used as measured, with a note in the results: the
+  baseline is removed anyway, but not the fixed pattern of the detector. If a participant
+  gives averaged maps as `<tag>_avg`, these are used instead of the map files.
+- At least `twinning_min_powers` distinct power levels with calibrated-power-meter
+  measured `laser_power_mW` (§5/§6.2) are needed. The CWA requires 5; pairs with fewer
+  have a note. Everything else is reported as
   `not_twinable`/`skipped` with a reason instead of failing the DAG.
   Optional §6.5 validation at `twinning_validation_powers` (2 extra powers).
-- One reference for all: `twinning_reference_key`, optionally limited to
+- One reference for each laser wavelength: `twinning_reference_key` is a participant or a
+  list (for each wavelength the first one that has it), optionally limited to
   `twinning_reference_optical_paths`. Choose it by the peak error after calibration, and
   check that the TiO₂ bands are reproducible between replicates and linear with laser
   power: where single points hit TiO₂ agglomerates, the TiO₂ to epoxy band ratio differs

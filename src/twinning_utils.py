@@ -30,8 +30,9 @@ from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.protocols.twinning import TwinningComponent
 from sklearn.linear_model import LinearRegression
 
-from utils import (calibrate_sample, get_config_units, load_calibration_model,
-                   load_ycalibration_models, parse_numeric_value, trim_sample)
+from utils import (calibrate_sample, get_config_intensity_units, get_config_units,
+                   intensity_to_counts, load_calibration_model, load_spectrum_df,
+                   load_ycalibration_models, parse_numeric_value, trim_axes, trim_sample)
 
 logger = logging.getLogger(__name__)
 
@@ -50,10 +51,12 @@ TWINNING_GROUPING_COLS = [
     "optical_path",
 ]
 
+CWA_MIN_POWERS = 5  # CWA 18134 section 6.2; fewer are possible with min_powers, and noted
+
 # prepare_key_groups group statuses
 STATUS_OK = "ok"
 STATUS_NO_TIPS = "no_tips_rows"
-STATUS_NO_BACKGROUND_SUBTRACTED = "no_background_subtracted_rows"
+STATUS_NO_SPECTRA = "no_usable_spectra"
 STATUS_ALL_OVEREXPOSED = "all_overexposed"
 STATUS_NO_CALMODEL = "no_x_calmodel"
 STATUS_NO_YCALMODEL = "no_y_calmodel"
@@ -130,9 +133,63 @@ def _attach_mw(frame, mw_table):
     return frame
 
 
+SUBTRACTED = "BACKGROUND_SUBTRACTED"
+
+
+def _not_overexposed(df):
+    if "overexposed" not in df.columns:
+        return pd.Series(True, index=df.index)
+    return df["overexposed"].isna() | (df["overexposed"] == "NO")
+
+
+def _power_levels(df):
+    """The laser power that identifies a level: %, or mW if there is no %."""
+    percent, mw = (df[c].map(parse_numeric_value) for c in ("laser_power_percent", "laser_power_mW"))
+    return percent.map("{:g} %".format).where(percent.notna(), mw.map("{:g} mW".format))
+
+
+def add_spectra_without_background(rows, kept, cfg, key):
+    """Use the spectra as measured at the laser powers that have none with subtracted background.
+
+    spectraframe_load.py saves only the spectra with subtracted background, so they are
+    read here, with the same pedestal, units and trimming as there. The baseline is
+    removed later, by the calibration and by the twinning (CWA 18134 section 6.3).
+    """
+    raw = rows.loc[~rows["background"].isin([SUBTRACTED, "BACKGROUND_ONLY"]) & _not_overexposed(rows)]
+    if raw.empty:
+        return kept
+    raw = raw.loc[~_power_levels(raw).isin(_power_levels(kept))]
+    spectra = {}
+    for index, row in raw.iterrows():
+        try:
+            spe = load_spectrum_df(row)
+        except Exception as err:
+            logger.warning(f"{row['file_name']}: {err}")
+            continue
+        if spe is not None:
+            spe.y = spe.y - np.min(spe.y)
+            spectra[index] = spe
+    if not spectra:
+        return kept
+    raw = raw.loc[list(spectra)].assign(spectrum=list(spectra.values()))
+    if get_config_intensity_units(cfg, key) == "cps":
+        raw["spectrum"] = [intensity_to_counts(row) for _, row in raw.iterrows()]
+    entry = cfg.get("templates", {}).get(key, {})
+    if "trim_axes" in entry.get("preprocess", {}):
+        raw["spectrum"] = [trim_axes(row, config=entry) for _, row in raw.iterrows()]
+    return raw if kept.empty else pd.concat([kept, raw])
+
+
 def tagged_rows(df, tag):
-    """Rows of a sample; participants write TiPS_Ti as well as TIPS_Ti."""
-    return df.loc[df["sample"].astype(str).str.lower() == str(tag).lower()]
+    """Rows of a sample; participants write TiPS_Ti as well as TIPS_Ti.
+
+    If a participant gives the averages of its maps as <tag>_avg, only these are used: a map
+    file holds thousands of spectra and can not be read as one spectrum.
+    """
+    names, tag = df["sample"].astype(str).str.lower(), str(tag).lower()
+    averaged = names == f"{tag}_avg"
+    paths = df["optical_path"] if "optical_path" in df else pd.Series("", index=df.index)
+    return df.loc[averaged | ((names == tag) & ~paths.isin(paths[averaged]))]
 
 
 def select_tips_rows(df, tips_tag):
@@ -152,17 +209,12 @@ def select_tips_rows(df, tips_tag):
             "n_dropped_overexposed": 0}
     if tagged.empty:
         return tagged, info
-    subtracted = tagged["background"] == "BACKGROUND_SUBTRACTED"
+    subtracted = tagged["background"] == SUBTRACTED
     info["n_dropped_background"] = int((~subtracted).sum())
     tagged = tagged.loc[subtracted]
-    overexposed = tagged["overexposed"] if "overexposed" in tagged.columns else None
-    if overexposed is None:
-        kept = tagged
-    else:
-        ok = overexposed.isna() | (overexposed == "NO")
-        info["n_dropped_overexposed"] = int((~ok).sum())
-        kept = tagged.loc[ok]
-    return kept, info
+    ok = _not_overexposed(tagged)
+    info["n_dropped_overexposed"] = int((~ok).sum())
+    return tagged.loc[ok], info
 
 
 def build_twin_spectra_frame(rows, key, cfg=None):
@@ -196,8 +248,11 @@ def build_twin_spectra_frame(rows, key, cfg=None):
     # CWA 18134 §5 requires calibrated-power-meter measured mW for every used
     # spectrum — no fallback to percent x max_laser_power_mW.
     bad = df[["laser_power_percent", "laser_power_mW", "integration_time_ms"]].isna().any(axis=1)
+    if bad.all():
+        return None, STATUS_MISSING_MW
     if bad.any():
-        return None, "missing_power_meter_values"
+        logger.warning(f"{key}: {bad.sum()} spectra without laser power or integration time are not used")
+        df = df.loc[~bad].copy()
 
     # hazard 3: one representative mW per (percent, time) group so averaging
     # and the power normalization stay consistent
@@ -276,11 +331,12 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         laser_wl = _laser_wl_key(laser_wl)
         entry_id = f"[{key}] {laser_wl}nm {optical_path}"
         kept, info = select_tips_rows(rows, tips_tag)
+        kept = add_spectra_without_background(rows, kept, cfg, key)
         if kept.empty:
             if info["n_dropped_overexposed"]:
                 status = STATUS_ALL_OVEREXPOSED
             elif info["n_dropped_background"]:
-                status = STATUS_NO_BACKGROUND_SUBTRACTED
+                status = STATUS_NO_SPECTRA
             else:
                 status = STATUS_NO_TIPS
             groups[(laser_wl, optical_path)] = (None, status, f"{info} at {entry_id}")
@@ -501,9 +557,17 @@ class QhiTwinningComponent(TwinningComponent):
 
     def calc_peak_intensity(self, spe, boundaries=None, prominence_coeff=PEAK_PROMINENCE_MAD,
                             **kwargs):
-        """Parent fit, started from maxima that stand out from the noise."""
-        return super().calc_peak_intensity(
-            spe, boundaries=boundaries, prominence_coeff=prominence_coeff, **kwargs)
+        """Parent fit, started from maxima that stand out from the noise.
+
+        The fit fails for very small intensities (counts divided by the exposure time), so
+        it is done on the spectrum scaled to 1.
+        """
+        scale = float(np.max(np.abs(spe.y)))
+        if not scale > 0:
+            return None, None, None
+        intensity, position, fit = super().calc_peak_intensity(
+            spe * (1 / scale), boundaries=boundaries, prominence_coeff=prominence_coeff, **kwargs)
+        return None if intensity is None else intensity * scale, position, fit
 
     def laser_power_regression(self, df, boundaries=None, no_fit=False, source="spectrum"):
         """Intensity vs normalized laser power, without the failed peak fits.

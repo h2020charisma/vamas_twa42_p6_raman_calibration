@@ -42,7 +42,10 @@ from twinning_utils import (  # noqa: E402
     QhiTwinningComponent,
     build_twin_spectra_frame,
     select_tips_rows,
+    tagged_rows,
 )
+
+from utils import parse_numeric_value  # noqa: E402
 
 X = np.arange(0.0, 3200.0, 1.0)
 POWERS = [20.0, 40.0, 60.0, 80.0, 100.0]  # % of available power
@@ -302,6 +305,24 @@ def test_missing_percentages_are_calculated_from_the_measured_power():
         columns={"time_ms": "integration_time_ms"}).assign(laser_power_percent=np.nan)
     frame, reason = build_twin_spectra_frame(rows, "TWN")
     assert reason == "" and sorted(frame["laser_power_percent"].unique()) == POWERS
+
+
+def test_averages_given_by_the_participant_replace_the_maps():
+    df = pd.DataFrame({"sample": ["TiPS_Ti", "TiPS_Ti_avg", "TIPS_Ti", "TiPS_PS"],
+                       "optical_path": ["OP1", "OP1", "OP2", "OP1"]})
+    assert list(tagged_rows(df, "TiPS_Ti").index) == [1, 2]
+
+
+def test_integration_time_with_accumulations():
+    assert parse_numeric_value("5000, 2 acc") == 10000
+
+
+def test_very_small_intensities_are_fitted():
+    """Some participants deliver intensities per second and mW."""
+    twin = make_frame("TWN", slope=1e-7, powers=POWERS)
+    cmp = QhiTwinningComponent(twin, make_frame("REF", slope=1.0, powers=POWERS))
+    cmp.derive_model()
+    assert cmp.correction_factor == pytest.approx(1e7, rel=0.03)
 
 
 def test_select_tips_rows_keeps_only_background_subtracted():

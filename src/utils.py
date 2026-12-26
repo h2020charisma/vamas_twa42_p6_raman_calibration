@@ -183,6 +183,18 @@ def get_skip_reason(_config, key, step="calibration"):
     return skip.get("all") or skip.get(step)
 
 
+def get_intensity_standard(_config, key, optical_path):
+    """Certificate id of the preferred intensity standard, None if there is no preference.
+
+    "intensity_standard": "NIST785_SRM2241" or, for one optical path,
+    "intensity_standard": {"optical_paths": {"OP4": "NIST785_SRM2241"}}.
+    """
+    preferred = _config.get("templates", {}).get(key, {}).get("intensity_standard")
+    if isinstance(preferred, dict):
+        return preferred.get("optical_paths", {}).get(optical_path)
+    return preferred
+
+
 def get_config_fitkw(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("fit_kw", {}).get(tag, {'profile': 'Gaussian', 'vary_baseline': False})
 
@@ -292,7 +304,7 @@ def toc_link(link, data=None, target='blank', label=None):
 
 
 def parse_numeric_value(v):
-    """Try to convert values like '45-50' or '45 – 50' to a float (average), else NaN."""
+    """Convert values like '45-50' or '45 – 50' (average) and '5000, 2 acc' (total), else NaN."""
     if pd.isna(v):
         return np.nan
     if isinstance(v, (int, float)):
@@ -303,6 +315,10 @@ def parse_numeric_value(v):
     if match:
         low, high = map(float, match.groups())
         return (low + high) / 2
+    # integration time with the number of accumulations
+    match = re.match(r"^(\d+(?:\.\d+)?)\s*,\s*(\d+)\s*acc", v)
+    if match:
+        return float(match.group(1)) * int(match.group(2))
     # Try normal float conversion
     try:
         return float(v)
@@ -505,6 +521,10 @@ def load_calibration_model(laser_wl, optical_path, calmodel_path):
     return None
 
 
+# written by spectraframe_ycalibrate.py next to the models
+INTENSITY_STANDARDS_FILE = "intensity_standards.csv"
+
+
 def find_intensity_standards(df, laser_wl, optical_path, certificates):
     """Rows with the measured intensity standards (LED or NIST SRM) for an optical path.
 
@@ -535,9 +555,19 @@ def find_intensity_standards(df, laser_wl, optical_path, certificates):
 
 
 def load_ycalibration_models(laser_wl, optical_path, ycalmodel_path):
-    """Models saved by spectraframe_ycalibrate.py; the pipeline uses the first one."""
-    pattern = os.path.join(ycalmodel_path, f"ycalmodel_{laser_wl}_{optical_path}_*.pkl")
-    pkl_files = glob.glob(pattern)
+    """Models saved by spectraframe_ycalibrate.py; the pipeline uses the first one.
+
+    The first one is the standard marked as used in INTENSITY_STANDARDS_FILE, the
+    others follow by name. Without this file all are sorted by name.
+    """
+    prefix = f"ycalmodel_{laser_wl}_{optical_path}_"
+    pkl_files = sorted(glob.glob(os.path.join(ycalmodel_path, f"{prefix}*.pkl")))
+    table = os.path.join(ycalmodel_path, INTENSITY_STANDARDS_FILE)
+    if os.path.isfile(table):
+        df = pd.read_csv(table)
+        df = df[(df["laser_wl"] == laser_wl) & (df["optical_path"] == optical_path) & df["used"]]
+        used = {f"{prefix}{cert}.pkl" for cert in df["certificate"]}
+        pkl_files.sort(key=lambda p: os.path.basename(p) not in used)
     ycalmodels = []
     for pkl_file in pkl_files:
         logger.debug(pkl_file)
@@ -595,7 +625,8 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
     return ycal, srm_calibrated
 
 
-def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO):
+def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO, console_level=logging.NOTSET):
+    """Log to a file and to the output of the report; console_level limits only the report."""
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / log_file
 
@@ -614,6 +645,7 @@ def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO):
 
     stream_handler = logging.StreamHandler(sys.stdout)
     stream_handler.setFormatter(formatter)
+    stream_handler.setLevel(console_level)
 
     root.addHandler(file_handler)
     root.addHandler(stream_handler)

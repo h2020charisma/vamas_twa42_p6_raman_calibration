@@ -16,7 +16,6 @@ Products:
   stats - every quoted number as a long table, for checking and for the poster
 """
 import json
-import pickle
 from datetime import date
 from pathlib import Path
 
@@ -49,7 +48,7 @@ from slides_figures import (
     resolution_spread_figure,
     worked_example_figure,
 )
-from utils import get_config_units, get_skip_reason, load_calibration_model, load_config
+from utils import get_config_units, get_skip_reason, load_calibration_model, load_config, load_ycalibration_models
 from slides_render import render_deck
 from slides_poster_render import render_poster
 from utils import init_logging, toc_heading
@@ -415,19 +414,11 @@ def build_worked_example(key, laser_wl, optical_path, slot):
     spe_neon_cal = apply(spe_neon, "neon")
     spe_sil_cal = apply(spe_sil, "si")
 
-    # First available y-calibration model for this configuration, matching
-    # calibration_verify.py's own choice of ycalmodels[0].
+    # The intensity standard used by the pipeline, as in calibration_verify.py
     ycalmodel = None
     try:
-        ydir = Path(str(
-            upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]))
-        for pkl_path in sorted(ydir.glob(
-                f"ycalmodel_{int(laser_wl)}_{optical_path}_*.pkl")):
-            if pkl_path.name.endswith("_cwa.pkl"):
-                continue
-            with open(pkl_path, "rb") as fh:
-                ycalmodel = pickle.load(fh)
-            break
+        ydir = str(upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"])
+        ycalmodel = next(iter(load_ycalibration_models(int(laser_wl), optical_path, ydir)), None)
     except Exception as exc:
         logger.warning(f"no relative-intensity model for {key}: {exc}")
 

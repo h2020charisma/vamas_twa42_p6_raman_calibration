@@ -3,6 +3,7 @@
 Reads the products of the load, calibration and resolution tasks, calibrates nothing.
 """
 import glob
+import logging
 import os.path
 import traceback
 from datetime import datetime
@@ -27,7 +28,7 @@ max_error = 1.0
 context = ""
 # -
 
-logger = init_logging(Path(product["nb"]).parent, "participants_status.log")
+logger = init_logging(Path(product["nb"]).parent, "participants_status.log", console_level=logging.WARNING)
 _config = load_config(os.path.join(config_root, config_templates))
 certificates = CertificatesDict()
 
@@ -126,7 +127,7 @@ files_table = pd.DataFrame([(k, p, f) for k, p, files in zip(status["key"], stat
 
 COLOURS = {
     **dict.fromkeys([status_utils.GOOD, status_utils.READY, "good", "within CWA limit", "yes"], "#d5efd8"),
-    **dict.fromkeys([status_utils.REMARKS, status_utils.NOT_READY, "not verified", "not valid", "outside CWA limit", "no background"], "#fdeeba"),
+    **dict.fromkeys([status_utils.REMARKS, status_utils.USABLE, status_utils.NOT_READY, "not verified", "not valid", "outside CWA limit", "no background"], "#fdeeba"),
     **dict.fromkeys([status_utils.NOT_CALIBRATED, "not calibrated", "poor", "no standard", "-"], "#f8d0cb"),
     **dict.fromkeys([status_utils.SUPPORTING, status_utils.NOT_USED, status_utils.NOT_POSSIBLE, "no certificate", "not available"], "#e8e8e8")}
 
@@ -168,8 +169,8 @@ display(HTML(
     "what is needed. <b>Not calibrated</b>: no Neon or silicon, or the calibration failed. <b>Calibration spectra only</b>: "
     "the samples are measured and calibrated on another optical path. <b>Not used</b>: left out on purpose.</p>"
     f"<p><b>Twinning</b> does not count for the overall state. <b>Data complete</b>: TiPS TiO₂ at {status_utils.MIN_POWERS} or more laser powers with "
-    "background, power in mW and % and exposure time, and both calibrations work. Two instruments can be twinned if both "
-    "have complete data at the same laser wavelength and the same power levels.</p>"))
+    "background, power in mW and exposure time, and both calibrations work. <b>Usable, with remarks</b>: can be twinned with what is "
+    f"there, without background or with only {status_utils.MIN_USABLE_POWERS} laser powers. The powers may differ between instruments.</p>"))
 show(summary_table)
 toc_heading("Samples", "h2")
 show(samples_table)

@@ -167,6 +167,29 @@ def test_qhi_sheets_identify_the_configuration(run_stage):
         assert (df["Q_HI"] > 0.95).all()
 
 
+def test_four_powers_without_background_are_twinned_with_a_note(run_stage, tmp_path, monkeypatch):
+    """The spectra without background are read from the files, the loader does not keep them."""
+    write = _write_upstream
+
+    def without_background(folder, key, *args, **kwargs):
+        paths = write(folder, key, *args, **kwargs)
+        if key == "TWN":
+            df = pd.read_hdf(paths["h5"], key="templates_read").reset_index(drop=True)
+            df["file_name"] = [str(folder / f"{i}.txt") for i in df.index]
+            for name, spe in zip(df["file_name"], df["spectrum"]):
+                np.savetxt(name, np.column_stack([spe.x, spe.y + 500]))
+            df = df.assign(background="BACKGROUND_NOT_SUBTRACTED", spectrum=np.nan)
+            df.to_hdf(paths["h5"], key="templates_read", mode="w")
+        return paths
+
+    monkeypatch.setitem(globals(), "_write_upstream", without_background)
+    product = run_stage(POWERS[1:], min_powers=4, reference_key=["OTHER", "REF"])
+    (row,) = pd.read_csv(product["results"]).to_dict("records")
+    assert (row["reference_key"], row["verdict"]) == ("REF", "PASS"), row["reason"]
+    assert row["CF"] == pytest.approx(TARGET_CF, abs=0.03)
+    assert "only 4 laser powers" in row["notes"] and "twinned: background not subtracted" in row["notes"]
+
+
 def test_validation_with_different_powers(run_stage):
     """CWA §6.5: here 40 % of the reference is compared with 10 % of the twinned instrument."""
     product = run_stage([5.0, 10.0, 25.0, 50.0, 90.0], validation_powers=[40.0, 10.0], min_powers=4)
@@ -268,7 +291,7 @@ def test_example_env_defines_every_pipeline_placeholder():
     env = yaml.safe_load(ENV_EXAMPLE.read_text(encoding="utf-8"))
     assert _placeholders(spec) - set(env) == set()
     assert set(env) - _placeholders(spec) == set(), "example env has unused settings"
-    assert env["twinning_reference_key"] in env["twinning_keys"]
+    assert set(env["twinning_reference_key"]) <= set(env["twinning_keys"])
     assert set(env["twinning_keys"]) <= set(env["calibration_key"]) <= set(env["dataset_key"])
 
 

@@ -23,7 +23,7 @@ import pandas as pd
 from IPython.display import Image, display
 from ramanchada2.protocols.spectraframe import SpectraFrame
 
-from twinning_utils import (STATUS_OK, NotTwinable, QhiTwinningComponent,
+from twinning_utils import (CWA_MIN_POWERS, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
                             TWINNING_GROUPING_COLS, prepare_key_groups)
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
@@ -64,11 +64,14 @@ RESULT_COLUMNS = [
     "unpaired_ref_powers", "unpaired_twin_powers",
     "slope_ref", "intercept_ref", "r2_ref", "slope_twin", "intercept_twin", "r2_twin",
     "CF", "Q_HI_mean", "Q_HI_min", "n_powers_validation", "Q_HI_validation_mean",
-    "verdict", "reason",
+    "verdict", "reason", "notes",
 ]
 
 PAIR_COLUMNS = ["reference_key", "twinned_key", "laser_wl",
                 "optical_path_ref", "optical_path_twin"]
+
+# one reference for all lasers, or a list: for each laser the first one that has it
+reference_keys = [reference_key] if isinstance(reference_key, str) else list(reference_key)
 
 qhi_rows, val_rows, harmonized_frames = [], [], []
 sample_rows, sample_frames = [], []
@@ -157,7 +160,7 @@ def harmonize_samples(cmp, pair, stem):
                                   pair["optical_path_twin"])
         if frame_twin is None:
             continue
-        frame_ref = sample_frame(reference_key, tag, pair["laser_wl"], pair["optical_path_ref"])
+        frame_ref = sample_frame(pair["reference_key"], tag, pair["laser_wl"], pair["optical_path_ref"])
         table, twinned, reference = cmp.harmonize_sample(frame_twin, frame_ref)
         sample_rows.append(table.assign(**pair)[[*pair, *table.columns]])
         sample_frames.append(twinned.assign(**pair))
@@ -165,7 +168,20 @@ def harmonize_samples(cmp, pair, stem):
         display(sample_rows[-1])
 
 
-def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
+def deviations(n_powers, **frames):
+    """What does not follow the CWA, for the notes of the results."""
+    notes = []
+    if n_powers < CWA_MIN_POWERS:
+        notes.append(f"only {n_powers} laser powers, CWA 18134 requires {CWA_MIN_POWERS}")
+    for name, frame in frames.items():
+        raw = frame.loc[frame["background"] != SUBTRACTED, "laser_power_percent"].nunique()
+        if raw:
+            total = frame["laser_power_percent"].nunique()
+            notes.append(f"{name}: background not subtracted" + (f" at {raw} of {total} laser powers" if raw < total else ""))
+    return "; ".join(notes)
+
+
+def run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     """Twin one (reference, candidate) optical-path pair; returns the summary row."""
     fit_r, val_r = split_validation(frame_ref)
     fit_t, val_t = split_validation(frame_twin)
@@ -183,9 +199,10 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     row = cmp.summary_fields()
     row.update(ycal_ref=frame_ref["ycal_certificate"].iloc[0],
                ycal_twin=frame_twin["ycal_certificate"].iloc[0],
+               notes=deviations(row["n_powers_fit"], reference=frame_ref, twinned=frame_twin),
                range_lo_cm1=cmp.boundaries[0], range_hi_cm1=cmp.boundaries[1])
 
-    pair = dict(zip(PAIR_COLUMNS, (reference_key, twin_key, laser_wl, op_ref, op_twin)))
+    pair = dict(zip(PAIR_COLUMNS, (ref_key, twin_key, laser_wl, op_ref, op_twin)))
 
     def identified(df):
         """Prefix a per-power table with the columns that identify the pair."""
@@ -202,11 +219,12 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
             row["n_powers_validation"] = int(vdf.shape[0])
             row["Q_HI_validation_mean"] = float(vdf["Q_HI"].mean())
 
-    stem = f"{reference_key}__{twin_key}_wl{laser_wl}_{op_ref}_{op_twin}"
+    stem = f"{ref_key}__{twin_key}_wl{laser_wl}_{op_ref}_{op_twin}"
     toc_collapsible(
         f"{stem}: CF={cmp.correction_factor:.4g} "
         f"Q_HI_mean={row['Q_HI_mean']:.3f} verdict={row['verdict']}",
-        "evaluation: RRB vs laser power regressions (+ CF-corrected overlay); "
+        (f"{row['notes']}. " if row["notes"] else "")
+        + "evaluation: RRB vs laser power regressions (+ CF-corrected overlay); "
         f"see plots/{stem}_evaluation.png and plots/{stem}_spectra.png")
     plot_pair(cmp, stem)
     display(qhi)
@@ -216,10 +234,10 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
     return row
 
 
-def skipped_row(twin_key, laser_wl, reason):
+def skipped_row(ref_key, twin_key, laser_wl, reason):
     row = {col: None for col in RESULT_COLUMNS}
     row.update({
-        "reference_key": reference_key, "twinned_key": twin_key,
+        "reference_key": ref_key, "twinned_key": twin_key,
         "mode": mode, "laser_wl": laser_wl, "tips_sample_tag": tips_sample_tag,
         "rrb_cm1": rrb, "verdict": "skipped", "reason": reason,
     })
@@ -227,7 +245,7 @@ def skipped_row(twin_key, laser_wl, reason):
 
 
 toc_heading(
-    f"Raman instruments twinning (CWA 18134) — RI_R: {reference_key}, "
+    f"Raman instruments twinning (CWA 18134) — RI_R: {', '.join(reference_keys)}, "
     f"tag: {tips_sample_tag}, RRB: {rrb:g} cm-1, calibration: {mode}", "h1")
 if mode == "x":
     toc_heading("Not CWA 18134 conformant: no y-calibration (section 6), for comparison only", "p")
@@ -237,47 +255,52 @@ for path in (product["plots"], product["results"], product["results_xlsx"], prod
 Path(product["plots"]).mkdir(parents=True, exist_ok=True)
 
 summary_rows = []
-try:
-    ref_groups = groups_for(reference_key)
-except Exception:
-    traceback.print_exc()
-    logger.error(f"reference {reference_key}: TiPS preparation failed")
-    ref_groups = {}
-if reference_optical_paths:
-    ref_groups = {(wl, op): g for (wl, op), g in ref_groups.items() if op in reference_optical_paths}
+references = {}  # laser_wl: (participant, {optical path: group})
+for ref_key in reference_keys:
+    try:
+        ref_groups = groups_for(ref_key)
+    except Exception:
+        traceback.print_exc()
+        logger.error(f"reference {ref_key}: TiPS preparation failed")
+        continue
+    for (wl, op), group in ref_groups.items():
+        if reference_optical_paths and op not in reference_optical_paths:
+            continue
+        owner, ops = references.setdefault(str(wl), (ref_key, {}))
+        if owner == ref_key:
+            ops[op] = group
 
-for twin_key in [k for k in twinned_keys if k != reference_key]:
-    toc_heading(f"RI_T: {twin_key} vs RI_R: {reference_key}", "h2")
+for twin_key in twinned_keys:
+    if reference_keys == [twin_key]:
+        continue
+    toc_heading(f"RI_T: {twin_key}", "h2")
     try:
         twin_groups = groups_for(twin_key)
     except Exception:
         traceback.print_exc()
-        summary_rows.append(skipped_row(twin_key, None, "participant load failed"))
+        summary_rows.append(skipped_row(None, twin_key, None, "participant load failed"))
         continue
 
-    wavelengths = sorted(
-        {wl for wl, _ in ref_groups} | {wl for wl, _ in twin_groups}, key=str)
+    wavelengths = sorted({wl for wl, _ in twin_groups}, key=str)
     if not wavelengths:
         summary_rows.append(skipped_row(
-            twin_key, None, f"no usable {tips_sample_tag} rows for either instrument"))
+            None, twin_key, None, f"twinned: no {tips_sample_tag} spectra"))
         continue
 
     for laser_wl in wavelengths:
-        ref_ops = {op: g for (wl, op), g in ref_groups.items() if str(wl) == str(laser_wl)}
+        ref_key, ref_ops = references.get(str(laser_wl), (None, {}))
+        if ref_key == twin_key:
+            continue
         twin_ops = {op: g for (wl, op), g in twin_groups.items() if str(wl) == str(laser_wl)}
         if not ref_ops:
             summary_rows.append(skipped_row(
-                twin_key, laser_wl, f"reference: no {tips_sample_tag} group at {laser_wl} nm"))
-            continue
-        if not twin_ops:
-            summary_rows.append(skipped_row(
-                twin_key, laser_wl, f"twinned: no {tips_sample_tag} group at {laser_wl} nm"))
+                None, twin_key, laser_wl, f"reference: no {tips_sample_tag} group at {laser_wl} nm"))
             continue
 
         for op_ref, (frame_ref, status_ref, reason_ref) in ref_ops.items():
             for op_twin, (frame_twin, status_twin, reason_twin) in twin_ops.items():
                 base = {
-                    "mode": mode, "reference_key": reference_key, "twinned_key": twin_key,
+                    "mode": mode, "reference_key": ref_key, "twinned_key": twin_key,
                     "laser_wl": laser_wl, "optical_path_ref": op_ref,
                     "optical_path_twin": op_twin, "tips_sample_tag": tips_sample_tag,
                     "rrb_cm1": rrb,
@@ -291,7 +314,7 @@ for twin_key in [k for k in twinned_keys if k != reference_key]:
                     summary_rows.append(base)
                     continue
                 try:
-                    row = run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin)
+                    row = run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin)
                     base.update(row)
                     base.setdefault("reason", "")
                 except NotTwinable as err:
@@ -322,7 +345,7 @@ for h5_key, frames, write_mode in (("twinned_harmonized", harmonized_frames, "w"
 toc_heading("Summary", "h2")
 display(df_summary[["mode", "reference_key", "twinned_key", "laser_wl", "optical_path_ref",
                     "optical_path_twin", "ycal_ref", "ycal_twin", "n_powers_fit", "CF",
-                    "Q_HI_mean", "verdict", "reason"]])
+                    "Q_HI_mean", "verdict", "reason", "notes"]])
 if sample_rows:
     toc_heading("CF applied to other samples (section 7)", "h2")
     display(pd.concat(sample_rows, ignore_index=True))

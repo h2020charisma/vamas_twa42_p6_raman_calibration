@@ -116,6 +116,26 @@ final calcite/PST adjustment (CWA §6.2 steps 3–5) are then built on.
 fitted interpolator ever produces a non-increasing x-value (can happen near
 the extrapolated edges of a poorly-conditioned curve) — VAMAS uses `"drop"`.
 
+## Known limitation: spectra joined from several windows
+
+Some instruments record an extended range as several grating positions
+("windows") and join them into one spectrum. If the windows do not line up,
+the deviation of the Neon lines from their reference positions jumps at each
+join. The calibration fits **one curve through all Neon lines** of an optical
+path, so `poly` and `polyinverse` cannot follow a jump: peaks on both
+sides of the join are shifted by part of it, and samples that were already
+close to the reference can become worse. `pchip` and `pchipinverse` pass
+through the lines and follow a jump, but also follow the error of each single
+line.
+
+How to recognise it: the number of windows may be given in the file header
+(`WINDOWS` in LabSpec `.spc` files), the point spacing changes at the join, and
+the Neon deviations before calibration (`matched_peaks`) form separate levels.
+
+The windows are deliberately **not calibrated separately**: this is not part of
+CWA 18133, and some windows have too few or no Neon lines. The affected
+participants are marked in the `notes` of the pipeline configuration.
+
 ## Persistence
 
 - `calmodel.save(path)` — `.json` → the portable CWA §8 representation

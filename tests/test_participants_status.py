@@ -1,10 +1,13 @@
 """Status table, reuse of intensity standards and skip flags."""
+import pickle
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
+from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
+from ramanchada2.protocols.calibration.ycalibration import CertificatesDict, YCalibrationComponent
 from ramanchada2.spectrum import Spectrum
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -85,18 +88,18 @@ def test_good_row(monkeypatch, tmp_path):
     assert (row["twinning"], row["needed_twinning"]) == (status_utils.READY, "")
 
 
-@pytest.mark.parametrize("change, words", [
-    ({"laser_power_percent": 5}, "laser power in %"),
-    ({"laser_power_mW": None}, "laser power in mW"),
-    ({"integration_time_ms": None}, "exposure time"),
-    ({"overexposed": "YES"}, "not overexposed"),
-    ({"background": "BACKGROUND_NOT_SUBTRACTED"}, "background of TiPS TiO2"),
+@pytest.mark.parametrize("change, words, twinning", [
+    ({"laser_power_percent": 5}, "laser power in %", status_utils.NOT_READY),
+    ({"laser_power_mW": None}, "laser power in mW", status_utils.NOT_READY),
+    ({"integration_time_ms": None}, "exposure time", status_utils.NOT_READY),
+    ({"overexposed": "YES"}, "not overexposed", status_utils.NOT_READY),
+    ({"background": "BACKGROUND_NOT_SUBTRACTED"}, "background of TiPS TiO2", status_utils.USABLE),
 ])
-def test_what_is_needed_for_twinning(change, words):
+def test_what_is_needed_for_twinning(change, words, twinning):
     df = pd.DataFrame([{**_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2), **change} for p in (5, 10, 20, 50, 100)])
     rows = df[df["background"] == "BACKGROUND_SUBTRACTED"]
     state, needs = status_utils.twinning_needs(df, rows, "good", "good", [LED])
-    assert state == status_utils.NOT_READY and len(needs) == 1 and words in needs[0]
+    assert state == twinning and len(needs) == 1 and words in needs[0]
     assert status_utils.twinning_needs(df, rows, "good", "no certificate", [])[0] == status_utils.NOT_POSSIBLE
 
 
@@ -107,7 +110,17 @@ def test_measured_power_is_enough_for_twinning():
 
 def test_too_few_powers_and_dark_spectra_for_twinning():
     df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2) for p in (0, 5, 10, 20, 50)])
-    assert status_utils.twinning_needs(df, df, "good", "good", [LED])[1] == ["TiPS TiO2 at 5 or more laser powers (now 4)"]
+    assert status_utils.twinning_needs(df, df, "good", "good", [LED]) == (
+        status_utils.USABLE, ["TiPS TiO2 at 5 or more laser powers (now 4)"])
+    assert status_utils.twinning_needs(df[:4], df[:4], "good", "good", [LED])[0] == status_utils.NOT_READY
+
+
+def test_polystyrene_ratio_without_valid_intensities(monkeypatch):
+    flat = Spectrum(x=X, y=np.zeros_like(X))
+    monkeypatch.setattr(status_utils, "calibrate_sample", lambda *a: (flat, flat, flat))
+    with np.errstate(invalid="raise", divide="raise"):
+        ratios = status_utils.corrected_pst_ratio(pd.DataFrame([_row("PST", "OP1")]), None, None)
+    assert np.isnan(ratios).all()
 
 
 def test_optical_path_with_calibration_spectra_only():
@@ -144,3 +157,62 @@ def test_signal_to_noise_is_reported(height, words):
     row = status_utils.optical_path_status(pd.DataFrame([_row("PST", "OP1", spectrum=_noisy(height))]), 532, "OP1", [LED])
     assert row["snr_PST"] == pytest.approx(height / 2, abs=.1 * height + 3)
     assert words in row["problems" if height == 8 else "good"]
+
+
+# --- choice and comparison of intensity standards ---
+
+SRM = "NIST785_SRM2241"
+NIR = "NIR785_EL0-9002A"
+
+
+def _ycal(cert, extra=0.):
+    """Model of a standard measured with a flat response, with an extra band if extra > 0."""
+    certificate = CertificatesDict().get_certificates(wavelength=785)[cert]
+    x = np.arange(*certificate.raman_shift, 2.)
+    y = certificate.Y(x)
+    return YCalibrationComponent(785, Spectrum(x=x, y=y / y.max() + extra * np.exp(-((x - 1555) / 150) ** 2)), certificate)
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, None), (SRM, SRM), ({"optical_paths": {"OP4": SRM}}, SRM), ({"optical_paths": {"OP3": SRM}}, None)])
+def test_preferred_intensity_standard(value, expected):
+    config = {"templates": {"A": {} if value is None else {"intensity_standard": value}}}
+    assert utils.get_intensity_standard(config, "A", "OP4") == expected
+
+
+@pytest.mark.parametrize("used, expected", [(None, [NIR, SRM]), (NIR, [NIR, SRM]), (SRM, [SRM, NIR])])
+def test_the_used_standard_is_loaded_first(tmp_path, used, expected):
+    for cert in (SRM, NIR):
+        (tmp_path / f"ycalmodel_785_OP4_{cert}.pkl").write_bytes(pickle.dumps(cert))
+    if used:
+        pd.DataFrame([{"laser_wl": 785, "optical_path": op, "certificate": c, "used": (c == used) == (op == "OP4")}
+                      for op in ("OP4", "OP3") for c in (SRM, NIR)]).to_csv(
+                          tmp_path / utils.INTENSITY_STANDARDS_FILE, index=False)
+    assert utils.load_ycalibration_models(785, "OP4", str(tmp_path)) == expected
+
+
+def test_comparison_shows_the_standard_with_an_extra_band():
+    df = pd.DataFrame([_row("PST", "OP4", laser_wl=785)])
+    table = status_utils.compare_intensity_standards(
+        df, Shift(2.0), {SRM: _ycal(SRM), NIR: _ycal(NIR, extra=3.)}).set_index("certificate")
+    assert table.loc[SRM, "fit_deviation_percent"] < 1 < 5 < table.loc[NIR, "fit_deviation_percent"]
+    assert set(table["model"]) == {"fitted curve"}
+    assert table.loc[SRM, ["factor_640", "factor_2500"]].tolist() == pytest.approx([1, 1], abs=.05)
+    assert table.loc[SRM, "pst_1602_1001_after"] == pytest.approx(table.loc[SRM, "pst_1602_1001_before"], rel=.05)
+
+
+def test_comparison_of_an_interpolated_standard():
+    """If the fit fails the model is not scaled to 1, there is no deviation to report."""
+    model = _ycal(SRM)
+    model.model = CustomPChipInterpolator(model.spe.x, 5000 * model.spe.y)
+    table = status_utils.compare_intensity_standards(pd.DataFrame([_row("PST", "OP4")]), Shift(2.0), {SRM: model})
+    assert table["model"].tolist() == ["interpolation"] and table["fit_deviation_percent"].isna().all()
+    assert table.loc[0, "factor_640"] == pytest.approx(1, abs=.05)
+
+
+def test_status_names_the_standard_used(monkeypatch):
+    df = pd.DataFrame([_row(s, "OP4", laser_wl=785) for s in ("S0B", "PST", NIR, SRM)])
+    monkeypatch.setattr(status_utils, "load_calibration_model", lambda *a: Shift(2.0))
+    monkeypatch.setattr(status_utils, "load_ycalibration_models", lambda *a: [_ycal(SRM), _ycal(NIR)])
+    row = status_utils.optical_path_status(df, 785, "OP4", [NIR, SRM], "x", "y")
+    assert f"{NIR}, {SRM} (used)" in row.values()

@@ -10,8 +10,12 @@ import traceback
 import pickle
 import warnings
 from utils import (
-    toc_heading, get_config_units, init_logging, find_intensity_standards, get_skip_reason
+    toc_heading, get_config_units, init_logging, find_intensity_standards, get_skip_reason,
+    get_intensity_standard, calibrate_sample, trim_sample, INTENSITY_STANDARDS_FILE
     )
+from status_utils import compare_intensity_standards, intensity_factor
+from IPython.display import display
+import numpy as np
 
 # + tags=["parameters"]
 product = None
@@ -50,8 +54,70 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
     return ycal, srm_calibrated
 
 
+def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
+    """Correction curves and corrected samples of all standards of one optical path."""
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    fig.suptitle(title)
+    axes[0].set_title("correction factor, 1 at 1000 cm⁻¹")
+    axes[0].set_yscale("log")
+    for cert, ycal in ycalmodels.items():
+        x = np.linspace(*ycal.ref.raman_shift, 500)
+        x = x[(x >= min(ycal.spe.x)) & (x <= max(ycal.spe.x))]
+        axes[0].plot(x, intensity_factor(ycal, x), label=cert + (" (used)" if cert == used else ""))
+    axes[0].legend(fontsize=8)
+    for ax, tag in zip(axes[1:], [pst_tag, apap_tag]):
+        ax.set_title(f"{tag}, 1 at the reference band")
+        rows = op_data.loc[op_data["sample"] == tag]
+        if rows.empty or xcalmodel is None:
+            continue
+        # strongest band next to 1000 cm-1, where the factor is about 1
+        band = {pst_tag: 1001.4, apap_tag: 857.9}[tag]
+        for i, (cert, ycal) in enumerate(ycalmodels.items()):
+            try:
+                _, spe_x, spe_xy = calibrate_sample(
+                    trim_sample(rows["spectrum"].iloc[0], tag, (100, 3500)), xcalmodel, ycal)
+            except Exception:
+                traceback.print_exc()
+                continue
+            for spe, name in ([(spe_x, "x only")] if i == 0 else []) + [(spe_xy, cert)]:
+                height = np.max(spe.y[np.abs(spe.x - band) < 10])
+                ax.plot(spe.x, spe.y / height, label=name, color="black" if name == "x only" else f"C{i}", linewidth=.8)
+        ax.legend(fontsize=8)
+    for ax in axes:
+        ax.grid()
+        ax.set_xlabel("Wavenumber/cm⁻¹")
+    plt.show()
+
+
+def report_standards(op_data, laser_wl, optical_path, xcalmodel, ycalmodels, preferred):
+    """Choose the standard used by the next steps and compare it with the others.
+
+    The choice is the preferred one (intensity_standard in the configuration), otherwise
+    the first by name.
+
+    Returns:
+        DataFrame with one row per standard
+    """
+    used = preferred if preferred in ycalmodels else sorted(ycalmodels)[0]
+    if preferred is not None and preferred != used and f"{laser_wl}_" in str(preferred):
+        logger.warning(f"{laser_wl} {optical_path}: preferred standard {preferred} not available, using {used}")
+    table = compare_intensity_standards(op_data, xcalmodel, ycalmodels)
+    table.insert(0, "used", table["certificate"] == used)
+    table.insert(0, "optical_path", optical_path)
+    table.insert(0, "laser_wl", laser_wl)
+    if len(ycalmodels) > 1:
+        toc_heading(f"Comparison of intensity standards {laser_wl}nm {optical_path}", "h2")
+        toc_heading(f"Used by the next steps: {used}" + (" (preferred in the configuration)" if used == preferred else
+                    " (first by name, no preference in the configuration)"), "p")
+        display(table.round(3))
+        plot_standards(op_data, xcalmodel, ycalmodels, used, f"[{key}] {laser_wl}nm {optical_path}")
+    return table
+
+
 def main(df, calmodel_path, config):
+    """Fit, save and compare the intensity models; returns the table of the standards."""
     certificates = CertificatesDict()
+    tables = []
     df_bkg_substracted = df.loc[df["background"] == "BACKGROUND_SUBTRACTED"]
     grouped_df = df_bkg_substracted.groupby(["laser_wl", "optical_path"], dropna=False)
     for group_keys, op_data in grouped_df:
@@ -62,6 +128,7 @@ def main(df, calmodel_path, config):
             continue
         certs = certificates.get_certificates(wavelength=laser_wl)
         standards = find_intensity_standards(df_bkg_substracted, laser_wl, optical_path, certs)
+        ycalmodels = {}
         for cert in certs:
             if cert not in standards:
                 logger.warning(f"{laser_wl} {optical_path} {cert} Not Found")
@@ -97,6 +164,7 @@ def main(df, calmodel_path, config):
             with open(os.path.join(product["ycalmodels"],
                                     f"ycalmodel_{laser_wl}_{optical_path}_{cert}.pkl"), "wb") as f:
                 pickle.dump(ycal, f)
+            ycalmodels[cert] = ycal
             # portable formats (CWA 18133 §8): intensity-factor curve CSV + full model JSON
             try:
                 export_cwa_y(
@@ -127,6 +195,11 @@ def main(df, calmodel_path, config):
 
                 spe_ycalibrated = ycal.process(spe_to_correct)
                 spe_ycalibrated.plot(ax=axes[index+1].twinx(), fmt='--', color='orange', label='y-calibrated')
+        if ycalmodels:
+            tables.append(report_standards(
+                op_data, laser_wl, optical_path, load_calibration_model(laser_wl, optical_path, calmodel_path),
+                ycalmodels, get_intensity_standard(config, key, optical_path)))
+    return pd.concat(tables, ignore_index=True) if tables else None
 
 
 Path(product["ycalmodels"]).mkdir(parents=True, exist_ok=True)
@@ -139,6 +212,8 @@ try:
         toc_heading(f"Not calibrated: {_skip}", "h2")
         logger.warning(f"{key}: calibration skipped, {_skip}")
     else:
-        main(df, calmodel_path, _config)
+        _standards = main(df, calmodel_path, _config)
+        if _standards is not None:
+            _standards.to_csv(os.path.join(product["ycalmodels"], INTENSITY_STANDARDS_FILE), index=False)
 except Exception:
     traceback.print_exc()

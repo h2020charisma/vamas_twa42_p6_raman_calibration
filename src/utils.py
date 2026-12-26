@@ -4,6 +4,7 @@ import inspect
 import os.path
 import json
 import pickle
+from ramanchada2.io.experimental.rc1_parser.txt_format_readers import readTXT
 from ramanchada2.spectrum import Spectrum
 import matplotlib.pyplot as plt 
 import numpy as np
@@ -41,13 +42,42 @@ def get_enabled(key, _config):
         return True
 
 
+def enlighten_columns(fname):
+    """(x, y) column numbers of a Wasatch ENLIGHTEN .csv file, None for other files."""
+    if not str(fname).lower().endswith(".csv"):
+        return None
+    with open(fname, encoding="utf-8", errors="replace") as f:
+        if not f.readline().startswith("ENLIGHTEN Version"):
+            return None
+        for line in f:
+            names = [s.strip().lower() for s in line.split(",")]
+            if "wavenumber" in names and "processed" in names:
+                return names.index("wavenumber"), names.index("processed")
+    return None
+
+
+def load_spectrum(fname):
+    """Spectrum.from_local_file with the right columns for ENLIGHTEN files.
+
+    ramanchada2 (1.5.0) guesses the columns and takes the pixel number as intensity if the
+    mean of the spectrum is small or negative, e.g. after the dark has been subtracted, see
+    https://github.com/h2020charisma/ramanchada2/issues/257
+    """
+    spe = Spectrum.from_local_file(fname)
+    columns = enlighten_columns(fname)
+    if columns is None:
+        return spe
+    x, y, _ = readTXT(fname, *columns)
+    return Spectrum(x=x, y=y, metadata=spe.meta)
+
+
 def load_spectrum_df(row):
     fname = row["file_name"]
     if not os.path.isfile(fname):
         logger.warning(f"⚠️ File not found: {fname}")
         return None        
     else:
-        return Spectrum.from_local_file(fname)
+        return load_spectrum(fname)
 
 
 def build_path(row, base_path, subfolders={}):

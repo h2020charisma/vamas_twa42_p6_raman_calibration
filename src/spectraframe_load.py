@@ -2,7 +2,7 @@ from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 from utils import (
     read_template, load_config, is_in_skip, 
     get_config_excludecols, get_config_intensity_units, intensity_to_counts,
-    metadata_cleanup, load_spectrum_df,
+    metadata_cleanup, load_spectrum, load_spectrum_df,
     unicode_unit, get_xunit, trim_axes
 )
 from IPython.display import display, HTML
@@ -123,7 +123,7 @@ df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)
 
 df_bkg_subtracted = df.loc[df["background"] == "BACKGROUND_SUBTRACTED"]
 for index, row in df_bkg_subtracted.iterrows():
-    spe = Spectrum.from_local_file(row["file_name"])
+    spe = load_spectrum(row["file_name"])
     df.loc[df["file_name"] == row["file_name"], "spectrum"] = spe
 
 df_bkg_notsubtracted = df.loc[df["background"] == "BACKGROUND_NOT_SUBTRACTED"]
@@ -143,7 +143,7 @@ for index, row in df_bkg_notsubtracted.iterrows():
 
     new_row = row.copy()
     if os.path.isfile(row["background_file"]):
-        spe_bkg = Spectrum.from_local_file(row["background_file"])
+        spe_bkg = load_spectrum(row["background_file"])
         spe_bkg.plot(label="BACKGROUND_ONLY", ax=tax, linestyle='-', color='red')
         spe_bkg_nospikes = spe_bkg.recover_spikes()
         spe_bkg_nospikes.plot(label="Background_only_nospikes", ax=tax, linestyle='--', color='gray')
@@ -153,7 +153,7 @@ for index, row in df_bkg_notsubtracted.iterrows():
         print("⚠️ File not found: {}".format(row["file_name"]))
         ax.title.set_text("⚠️ File not found: {}".format(os.path.basename(row["file_name"]))) 
         continue
-    spe = Spectrum.from_local_file(row["file_name"])
+    spe = load_spectrum(row["file_name"])
     spe.plot(label="BACKGROUND_NOT_SUBTRACTED {} ({})".format(row["sample"], row["optical_path"]), ax=ax)    
 
     new_spe = spe if is_in_skip(_config, key, filename=os.path.basename(row["background_file"])) or spe_bkg_nospikes is None else spe - spe_bkg_nospikes

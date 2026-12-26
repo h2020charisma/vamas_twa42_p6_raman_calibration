@@ -166,3 +166,25 @@ def test_skipped_files_are_not_merged(load_stage):
     df = load_stage("counts", skip_files=["long.txt", "long_bkg.txt"])
     assert [Path(f).name for f in df["file_name"]] == ["short.txt"]
     assert "HDR_MERGE" not in set(df["overexposed"])
+
+
+@pytest.mark.parametrize("offset", [0., -40.])
+def test_enlighten_file_is_read_from_the_processed_column(tmp_path, offset):
+    """The rows of unused pixels hide the header from ramanchada2, which took the pixels as intensity."""
+    x = 80 + 1.55 * np.arange(1960)
+    y = 5000 * np.exp(-((x - 1085.9) / 5) ** 2) + offset
+    lines = ["ENLIGHTEN Version,4.1.16", "Model,WP-785", "", "Pixel,Wavelength,Wavenumber,Processed", "0,784.94,-4.12,NA"]
+    lines += [f"{i + 40},{1e7 / (1e7 / 785 - a):.2f},{a:.2f},{b:.2f}" for i, (a, b) in enumerate(zip(x, y))]
+    path = tmp_path / "calcite.csv"
+    path.write_text("\n".join(lines) + "\n")
+    spe = utils.load_spectrum(str(path))
+    assert spe.x[np.argmax(spe.y)] == pytest.approx(1085.9, abs=1)
+    assert spe.y.max() == pytest.approx(5000 + offset, rel=.02)
+    assert utils.load_spectrum_df({"file_name": str(path)}).y.max() == spe.y.max()
+
+
+def test_other_files_are_read_by_ramanchada2(tmp_path):
+    path = tmp_path / "s.csv"
+    np.savetxt(path, np.column_stack([X, RATE]), fmt="%.4f", delimiter=",", header="Raman_shift,Intensity", comments="")
+    assert utils.enlighten_columns(str(path)) is None
+    np.testing.assert_allclose(utils.load_spectrum(str(path)).y, Spectrum.from_local_file(str(path)).y)

@@ -168,10 +168,10 @@ def get_config_prominence_coeff(_config, key, tag="ne"):
 def get_config_fitkw(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("fit_kw", {}).get(tag, {'profile': 'Gaussian', 'vary_baseline': False})
 
-def find_peaks(spe_test, profile="Gaussian", find_kw=None, vary_baseline=False):
+def find_peaks(spe_test, profile="Gaussian", find_kw=None, vary_baseline=False, prominence_coeff=3):
     if find_kw is None:
         find_kw = {"wlen": 200, "width": 1, "sharpening" : None}
-    find_kw["prominence"] = spe_test.y_noise_MAD() * 3
+    find_kw["prominence"] = spe_test.y_noise_MAD() * prominence_coeff
     cand = spe_test.find_peak_multipeak(**find_kw)
     fit_kw = {}
     return spe_test.fit_peak_multimodel(profile=profile,

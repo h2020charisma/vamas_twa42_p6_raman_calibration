@@ -160,3 +160,9 @@ def test_empty_rows_between_samples_are_ignored(tmp_path):
     df = utils.read_template(tmp_path / "t.xlsx", path_spectra="data")
     assert [Path(f).name for f in df["file_name"]] == ["a.txt", "b.txt"]
     assert list(df["laser_wl"]) == [785, 785] and list(df["provider"]) == ["ORG", "ORG"]
+
+
+def test_skipped_files_are_not_merged(load_stage):
+    df = load_stage("counts", skip_files=["long.txt", "long_bkg.txt"])
+    assert [Path(f).name for f in df["file_name"]] == ["short.txt"]
+    assert "HDR_MERGE" not in set(df["overexposed"])

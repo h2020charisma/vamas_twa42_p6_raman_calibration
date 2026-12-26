@@ -4,7 +4,7 @@ from IPython.display import display
 import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 from utils import (find_peaks, plot_si_peak, load_config, unicode_unit,
-                   get_config_findkw, plot_biclustering, plot_spectra_heatmaps)
+                   get_config_findkw, get_config_prominence_coeff, plot_biclustering, plot_spectra_heatmaps)
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 import warnings
@@ -69,7 +69,8 @@ def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units
                 fitres, cand = find_peaks(sil_calibrated,
                                           profile="Pearson4",
                                           find_kw=get_config_findkw(_config, 
-                                                                    entry, "si")
+                                                                    entry, "si"),
+                                          prominence_coeff=get_config_prominence_coeff(_config, entry, "si")
                                           )
             except Exception as err:
                 fitres = None

@@ -47,6 +47,7 @@ def test_660_is_calibrated_and_an_unsupported_wavelength_is_skipped(tmp_path):
              "background": "BACKGROUND_SUBTRACTED", "overexposed": "NO"}
             for op, wl in (("OP1", 1064), ("OP2", 660))
             for tag, spe in (("Neon", neon), ("S0B", silicon))]
+    rows.append(dict(rows[1], optical_path="OP0", laser_wl=532))  # no neon, skipped too
     h5 = tmp_path / "load.h5"
     pd.DataFrame(rows).to_hdf(h5, key="templates_read")
     (tmp_path / "config.json").write_text(json.dumps({"templates": {"KEY": {}}}))
@@ -78,7 +79,8 @@ def test_neon_has_a_smaller_default_window_and_the_config_overrides_it():
     assert utils.get_config_findkw(config, "SET", "ne") == {"wlen": 10, "width": 2}
 
 
-def test_noise_threshold_of_neon_can_be_set():
+def test_noise_threshold_can_be_set():
     config = {"templates": {"SET": {"prominence_coeff": {"ne": 30}}}}
     assert utils.get_config_prominence_coeff(config, "OTHER") == 3
     assert utils.get_config_prominence_coeff(config, "SET") == 30
+    assert utils.get_config_prominence_coeff(config, "SET", "si") == 3

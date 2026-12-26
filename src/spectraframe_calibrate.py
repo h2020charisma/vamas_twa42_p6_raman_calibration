@@ -114,6 +114,10 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
         ax1.set_title(f"{key} {laser_wl}nm {optical_path}")
         
+        if (op_data["sample"] == neon_tag).sum() == 0:
+            logger.warning(f"{key} {laser_wl}nm {optical_path}: no {neon_tag} spectrum, not calibrated")
+            plt.close(fig)
+            continue
         # Check if a row with "sample" == "Neon" and "overexposed" == "HDR_MERGE" exists
         matching_row = op_data.loc[(op_data["sample"] == neon_tag) & (op_data["overexposed"] == "HDR_MERGE")]
         if not matching_row.empty:
@@ -259,7 +263,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             plot_calibration(model_neon1, min(ne_calib.x), max(ne_calib.x), ax=ax1)
 
 
-            calmodel1.prominence_coeff = 3
+            calmodel1.prominence_coeff = get_config_prominence_coeff(_config, key, "si")
             # in case there are nans from the calibration curve extrapolation
             spe_sil_ne_calib = spe_sil_ne_calib.dropna()
             find_kw["prominence"] = (
@@ -326,7 +330,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         fitres, cand = find_peaks(spe_test,
                                 profile="Pearson4",
                                 find_kw=get_config_findkw(_config, key, "si"),
-                                vary_baseline=False)
+                                vary_baseline=False,
+                                prominence_coeff=get_config_prominence_coeff(_config, key, "si"))
         if len(fitres) > 0:
             plot_si_peak(spe_sil, spe_test, fitres)
 

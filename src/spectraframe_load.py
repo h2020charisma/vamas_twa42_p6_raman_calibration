@@ -45,6 +45,10 @@ entry
 _path_excel = os.path.join(config_root, entry["template"])
 df = read_template(_path_excel, path_spectra=os.path.join(config_root, entry["path"]), subfolders=entry.get("subfolders", {}))
 df = metadata_cleanup(df)
+skip_files = entry.get("skip_files", [])
+if skip_files:
+    toc_heading(f"Files not used: {skip_files}", "p")
+    df = df[~df["file_name"].map(os.path.basename).isin(skip_files)].reset_index(drop=True)
 
 df["source"] = str(entry)
 

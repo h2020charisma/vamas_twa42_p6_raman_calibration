@@ -8,8 +8,8 @@ from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
 from utils import (find_peaks, plot_si_peak, get_config_units, 
-                   load_config, get_config_findkw, get_config_prominence_coeff,
-                   init_logging)
+                   load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason,
+                   init_logging, toc_heading)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
     compare_before_after_calibration,
@@ -391,24 +391,32 @@ try:
     _config = load_config(os.path.join(config_root, config_templates))
     _ne_units = get_config_units(_config, key, tag="neon")
     _si_units = get_config_units(_config, key, tag="si")
-    main(df, _config, _ne_units, _si_units, test_offset)
+    _skip = get_skip_reason(_config, key)
+    if _skip:
+        toc_heading(f"Not calibrated: {_skip}", "h2")
+        logger.warning(f"{key}: calibration skipped, {_skip}")
+        # empty products, so that the later tasks can run
+        pd.DataFrame(columns=["spe", "reference", "sample", "optical_path", "laser_wl", "before_after",
+                              "key", "match_mode"]).to_csv(product["matched_peaks"], index=False)
+    else:
+        main(df, _config, _ne_units, _si_units, test_offset)
 except Exception as err:
     traceback.print_exc()
 
 try:
     matched_peaks = pd.read_csv(product["matched_peaks"])
-    # Run analyses
-
-    summary = analyze_peak_matching_quality(matched_peaks)
-    display(summary)
-    comparison = compare_before_after_calibration(matched_peaks)
-    display(comparison)
-    systematic_analysis = analyze_systematic_vs_random_errors(matched_peaks)
-    display(systematic_analysis)
-    # Visualize
-    fig = plot_calibration_analysis(
-        matched_peaks,
-        output_path=os.path.join(Path(product["nb"]).parent, 'calibration_analysis_comprehensive.png'))
-    plt.show()    
+    if not matched_peaks.empty:
+        # Run analyses
+        summary = analyze_peak_matching_quality(matched_peaks)
+        display(summary)
+        comparison = compare_before_after_calibration(matched_peaks)
+        display(comparison)
+        systematic_analysis = analyze_systematic_vs_random_errors(matched_peaks)
+        display(systematic_analysis)
+        # Visualize
+        fig = plot_calibration_analysis(
+            matched_peaks,
+            output_path=os.path.join(Path(product["nb"]).parent, 'calibration_analysis_comprehensive.png'))
+        plt.show()
 except Exception as err:
     traceback.print_exc()

@@ -181,6 +181,25 @@ tasks:
         exclude_input: True
 
 
+  # What is good, bad and missing in the data of each participant
+  - source: participants_status.py
+    name: "participants_status"
+    upstream: ["spectraframe_*", "spectracal_*", "spectracaly_*", "spectrares_*"]
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/participants_status.html"
+      data: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/participants_status.xlsx"
+    params:
+      config_templates: "{{config_templates}}"
+      config_root: "{{config_root}}"
+      dataset_key: "{{dataset_key}}"
+      calibration_key: "{{calibration_key}}"
+      # mean peak error in cm-1 that is still called good
+      max_error: 1.0
+      context: "Match mode {{match_mode}} Interpolators {{interpolator}} Fit Ne peaks {{fit_ne_peaks}}"
+    nbconvert_export_kwargs:
+        exclude_input: True
+
+
   # Presentation deck: cohort results and per-participant examples, generated
   # from the assessment products so the numbers always match the run that
   # produced them and regenerate when the options change.

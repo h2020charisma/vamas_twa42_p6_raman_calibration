@@ -26,7 +26,7 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
-from utils import (get_config_findkw, get_config_prominence_coeff, get_config_units, init_logging,
+from utils import (get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason, init_logging,
                    load_calibration_model, load_config, toc_heading)
 
 # + tags=["parameters"]
@@ -248,7 +248,15 @@ try:
     df = pd.read_hdf(upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"], key="templates_read")
     _config = load_config(os.path.join(config_root, config_templates))
     calmodel_path = upstream["spectracal_*"][f"spectracal_{key}"]["calmodels"]
-    df_peaks, df_curves, df_summary = main(df, calmodel_path, _config)
+    _skip = get_skip_reason(_config, key)
+    if _skip:
+        toc_heading(f"Not calibrated: {_skip}", "h2")
+        logger.warning(f"{key}: resolution skipped, {_skip}")
+        # empty products, so that the later tasks can run
+        df_peaks, df_curves, df_summary = (
+            pd.DataFrame(columns=["key", "laser_wl", "optical_path"]) for _ in range(3))
+    else:
+        df_peaks, df_curves, df_summary = main(df, calmodel_path, _config)
     df_peaks.to_csv(product["peaks"], index=False)
     df_curves.to_csv(product["curves"], index=False)
     df_summary.to_csv(product["summary"], index=False)

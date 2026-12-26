@@ -165,6 +165,17 @@ def get_config_prominence_coeff(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("prominence_coeff", {}).get(tag, 3)
 
 
+def get_skip_reason(_config, key, step="calibration"):
+    """Why a participant is left out: "skip": {"all": reason} or {"calibration": reason}.
+
+    One optical path is left out with "skip": {"optical_paths": {"OP3": reason}}.
+
+    Returns None if the step is not skipped.
+    """
+    skip = _config.get("templates", {}).get(key, {}).get("skip", {})
+    return skip.get("all") or skip.get(step)
+
+
 def get_config_fitkw(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("fit_kw", {}).get(tag, {'profile': 'Gaussian', 'vary_baseline': False})
 
@@ -485,6 +496,35 @@ def load_calibration_model(laser_wl, optical_path, calmodel_path):
         if optical_path == tags[2] and laser_wl == int(tags[1]):
             return load_calmodel_file(os.path.join(calmodel_path, modelfile))
     return None
+
+
+def find_intensity_standards(df, laser_wl, optical_path, certificates):
+    """Rows with the measured intensity standards (LED or NIST SRM) for an optical path.
+
+    A standard measured on the same optical path is preferred. If there is none, the
+    standard of another optical path with the same laser wavelength and grating is used.
+
+    Returns:
+        dict of certificate id and row of df
+    """
+    rows = df[df["laser_wl"] == laser_wl]
+    here = rows["optical_path"] == optical_path
+
+    def standards(candidates):
+        found = {}
+        for cert in certificates:
+            match = candidates[candidates["sample"].isin([cert, cert.replace("EL0", "ELO")])]
+            if not match.empty:
+                found[cert] = match.iloc[0]
+        return found
+
+    own = standards(rows[here])
+    if own or not here.any():
+        return own
+    grating = str(rows.loc[here, "grating"].iloc[0]).strip()
+    if grating in ("", "?", "nan", "None"):
+        return {}
+    return standards(rows[~here & (rows["grating"].astype(str).str.strip() == grating)])
 
 
 def load_ycalibration_models(laser_wl, optical_path, ycalmodel_path):

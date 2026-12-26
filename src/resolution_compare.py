@@ -47,7 +47,9 @@ def load_products(product_name):
     for task_name, products in upstream["spectrares_*"].items():
         path = str(products[product_name])
         if os.path.isfile(path):
-            frames.append(pd.read_csv(path))
+            frame = pd.read_csv(path)
+            if not frame.empty:  # empty if the calibration is skipped
+                frames.append(frame)
         else:
             logger.warning(f"{task_name}: missing product {path}")
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()

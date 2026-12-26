@@ -118,6 +118,13 @@ independent: x fixes Raman-shift accuracy, y fixes relative intensity — CWA
 requires y-calibration **per optical path** (not shareable across optical
 paths the way x-calibration sometimes is).
 
+In P6 a measured standard (LED or NIST SRM) is nevertheless reused: if an
+optical path has no standard of its own, `spectraframe_ycalibrate.py` takes the
+one of another optical path with the same laser wavelength and grating
+(`utils.find_intensity_standards`). The log, the plot title and
+`standard_optical_path` in the exported `.json` name its optical path.
+Differences between the objectives are then not corrected.
+
 ## Persistence
 
 - `pickle.dump(ycal, f)` — legacy full-object persistence (as used by

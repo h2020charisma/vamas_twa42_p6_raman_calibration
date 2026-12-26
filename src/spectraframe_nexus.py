@@ -22,7 +22,7 @@ from nexus_export import (
     select_neon_spectrum,
     select_silicon_spectrum,
 )
-from utils import get_config_units, init_logging, load_calmodel_file, load_config
+from utils import get_config_units, get_skip_reason, init_logging, load_calmodel_file, load_config
 
 # + tags=["parameters"]
 product = None
@@ -147,4 +147,9 @@ _config = load_config(os.path.join(config_root, config_templates))
 _calmodels_dir = upstream["spectracal_*"][f"spectracal_{key}"]["calmodels"]
 _ycalmodels_dir = upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]
 
-main(_df, _config, _calmodels_dir, _ycalmodels_dir, product["nexus"])
+_skip = get_skip_reason(_config, key)
+if _skip:
+    logger.warning(f"{key}: no NeXus export, calibration skipped, {_skip}")
+    pd.DataFrame(columns=["key", "status", "error"]).to_csv(product["manifest"], index=False)
+else:
+    main(_df, _config, _calmodels_dir, _ycalmodels_dir, product["nexus"])

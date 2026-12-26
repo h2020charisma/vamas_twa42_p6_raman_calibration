@@ -50,6 +50,10 @@ if skip_files:
     toc_heading(f"Files not used: {skip_files}", "p")
     df = df[~df["file_name"].map(os.path.basename).isin(skip_files)].reset_index(drop=True)
 
+for skip_path, reason in entry.get("skip", {}).get("optical_paths", {}).items():
+    toc_heading(f"{skip_path} not used: {reason}", "p")
+    df = df[df["optical_path"] != skip_path].reset_index(drop=True)
+
 df["source"] = str(entry)
 
 # this likely will need to be configurable

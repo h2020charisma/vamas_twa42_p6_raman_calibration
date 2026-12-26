@@ -8,7 +8,7 @@ import json
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible
     )
-from utils import read_template, get_config_excludecols, parse_numeric_value
+from utils import read_template, get_config_excludecols, get_skip_reason, parse_numeric_value
 import traceback
 import pandas as pd
 from ramanchada2.spectrum import Spectrum
@@ -55,6 +55,10 @@ for index, (_entry, data) in enumerate(templates.items()):
     if data.get("subfolders") is not None:
         toc_entry("subfolders", data)
     toc_entry("notes", data)
+    skipped = get_skip_reason(_config, _entry, "all")
+    if skipped:
+        toc_heading(f"Skipped: {skipped}", "h4")
+        continue
 
     _path_excel = os.path.join(config_root, data["template"])
     df = read_template(_path_excel,

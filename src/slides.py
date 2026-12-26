@@ -49,7 +49,7 @@ from slides_figures import (
     resolution_spread_figure,
     worked_example_figure,
 )
-from utils import get_config_units, load_calibration_model, load_config
+from utils import get_config_units, get_skip_reason, load_calibration_model, load_config
 from slides_render import render_deck
 from slides_poster_render import render_poster
 from utils import init_logging, toc_heading
@@ -103,6 +103,14 @@ poster_affiliations = ""
 
 logger = init_logging(Path(product["nb"]).parent, "slides.log")
 
+if config_templates and config_root:
+    # participants with a skip flag are loaded, but not calibrated
+    try:
+        _skip_config = load_config(Path(config_root) / config_templates)
+        calibration_key = [k for k in calibration_key if not get_skip_reason(_skip_config, str(k))]
+    except Exception as exc:
+        logger.warning(f"could not read the skip flags: {exc}")
+
 
 def read_upstream(task, key):
     """Read one upstream CSV product by name.
@@ -145,7 +153,9 @@ def read_gridded_upstream(pattern, key):
         if not path.is_file():
             logger.warning(f"{task_name}: missing {path}")
             continue
-        frames.append(pd.read_csv(path))
+        frame = pd.read_csv(path)
+        if not frame.empty:  # empty if the calibration is skipped
+            frames.append(frame)
     logger.info(f"{pattern}[{key}]: {len(frames)} tables")
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
 

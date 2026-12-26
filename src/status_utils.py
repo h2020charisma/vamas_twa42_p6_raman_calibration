@@ -1,0 +1,340 @@
+"""State of the data of each participant: what is good, what is bad, what is missing.
+
+Used by participants_status.py and by the include-participant skill.
+"""
+import os
+
+import numpy as np
+import pandas as pd
+from ramanchada2.spectrum import Spectrum
+
+from utils import (calibrate_sample, find_intensity_standards, get_config_units,
+                   load_calibration_model, load_ycalibration_models, trim_sample)
+
+# cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL)
+REFERENCES = {
+    "S0B": [520.45], "S0N": [520.45], "CAL": [281.26, 711.8, 1085.9],
+    "PST": [620.9, 1001.4, 1031.8, 1602.3, 3054.3],
+    "APAP": [390.9, 857.9, 1168.5, 1323.9, 1648.4, 2931.1],
+}
+SAMPLES = ["Neon", "S0B", "S0N", "CAL", "PST", "APAP", "TiPS_PS", "TiPS_Ti"]
+NAMES = {"Neon": "Neon", "S0B": "silicon S0B", "S0N": "silicon S0N", "CAL": "calcite", "PST": "polystyrene",
+         "APAP": "paracetamol", "TiPS_PS": "TiPS polystyrene", "TiPS_Ti": "TiPS TiO2"}
+GOOD, REMARKS, NOT_CALIBRATED = "Good", "Usable, with remarks", "Not calibrated"
+SUPPORTING = "Calibration spectra only"
+NOT_USED = "Not used"
+CALCITE = 1085.9
+# CWA 18133 Table 3: SNR = (S - B) / N of the peaks to be analysed
+SNR_MIN, SNR_IDEAL = 8, 100
+SNR_PEAKS = {"S0B": 520.45, "S0N": 520.45, "CAL": CALCITE, "PST": 1001.4, "APAP": 857.9, "TiPS_PS": 1001.4, "TiPS_Ti": 639.}
+FLAT = (1800, 2600)  # cm-1, none of the samples has peaks here
+NITROGEN = (2300, 2360)  # except for the air in the laser path
+
+
+def peak_position(spe, near, window=12):
+    """Peak position by a parabola through the top of the highest point near a reference.
+
+    None if there is no peak. The window is wider for spectra with few points.
+    """
+    if not len(spe.x) or not spe.x.min() < near < spe.x.max():
+        return None
+    step = abs(np.gradient(spe.x)[np.argmin(abs(spe.x - near))])
+    keep = np.flatnonzero(abs(spe.x - near) < max(window, 4 * step))
+    if len(keep) < 5:
+        return None
+    x, y = spe.x[keep], spe.y[keep]
+    i = int(np.argmax(y))
+    edge = np.median(np.r_[y[:2], y[-2:]])
+    if i in (0, len(y) - 1) or y[i] - edge < 5 * spe.y_noise_MAD():
+        return None
+    top = np.flatnonzero(y - edge > .6 * (y[i] - edge))
+    top = top[abs(top - i) <= max(2, len(top))]
+    if len(top) < 3:
+        top = np.arange(i - 1, i + 2)
+    a, b, _ = np.polyfit(x[top] - x[i], y[top], 2)
+    return float(x[i] - b / (2 * a)) if a < 0 else float(x[i])
+
+
+def noise_level(spe, flat=FLAT):
+    """Standard deviation of the noise in a flat region without peaks (CWA 18133 Table 3).
+
+    The region is divided in parts of about 25 points and the slope of each part is removed,
+    so that a broad background is not counted as noise; the result is the median of the parts.
+    If the spectrum does not cover the region (flat=None, or less than 20 points) it is estimated from the
+    differences of neighbouring points, y_noise_MAD, which is 0.954 of the standard
+    deviation for normally distributed noise.
+    """
+    if flat is not None:
+        keep = (spe.x > flat[0]) & (spe.x < flat[1]) & ~((spe.x > NITROGEN[0]) & (spe.x < NITROGEN[1]))
+        if keep.sum() >= 20:
+            parts = np.array_split(np.argsort(spe.x[keep]), max(1, round(keep.sum() / 25)))
+            x, y = spe.x[keep] - np.mean(flat), spe.y[keep]
+            return float(np.median([np.std(y[p] - np.polyval(np.polyfit(x[p], y[p], 1), x[p]), ddof=2) for p in parts]))
+    return float(spe.y_noise_MAD() / .954)
+
+
+def signal_to_noise(spe, peak=None, window=12):
+    """(S - B) / N of a peak; of the strongest line if peak is None (Neon, which has no flat region)."""
+    if peak is None:
+        signal = spe.y.max() - np.median(spe.y)
+        noise = noise_level(spe, None)
+    else:
+        if not spe.x.min() < peak < spe.x.max():
+            return np.nan
+        step = abs(np.gradient(spe.x)[np.argmin(abs(spe.x - peak))])
+        y = spe.y[abs(spe.x - peak) < max(window, 4 * step)]
+        signal = y.max() - np.median(np.r_[y[:2], y[-2:]])
+        noise = noise_level(spe)
+    return float(signal / noise) if noise > 0 else np.nan
+
+
+def of_sample(df, sample):
+    """Rows of a sample; participants add suffixes (APAP_tablet) and change the case (TIPS_Ti)."""
+    return df[df["sample"].astype(str).str.lower().str.startswith(sample.lower())]
+
+
+def peak_errors(subtracted, calmodel, units=lambda sample: "cm-1"):
+    """Peak position errors, cm-1: DataFrame of sample, reference, before, after calibration."""
+    found = []
+    for sample, references in REFERENCES.items():
+        spectra = [s for s in of_sample(subtracted, sample)["spectrum"] if hasattr(s, "x")]
+        if not spectra:
+            continue
+        raw = spectra[0]
+        cal = None
+        if calmodel is not None:
+            cal = calmodel.apply_calibration_x(raw, spe_units=units(sample))
+            order = np.argsort(cal.x)
+            cal = Spectrum(x=cal.x[order], y=cal.y[order])
+        for ref in references:
+            before = peak_position(raw, ref) if units(sample) == "cm-1" else None
+            after = None if cal is None else peak_position(cal, ref)
+            found.append((sample, ref, *(np.nan if p is None else p - ref for p in (before, after))))
+    return pd.DataFrame(found, columns=["sample", "reference", "before", "after"]).dropna(
+        subset=["before", "after"], how="all")
+
+
+def corrected_pst_ratio(subtracted, calmodel, ycalmodel):
+    """Polystyrene 1602 / 1001 band height before and after the intensity correction."""
+    spectra = [s for s in of_sample(subtracted, "PST")["spectrum"] if hasattr(s, "x")]
+    if not spectra:
+        return None
+    _, xcal, xycal = calibrate_sample(trim_sample(spectra[0], "PST", (300, 3500)), calmodel, ycalmodel)
+
+    def ratio(s):
+        a, b = (s.y[abs(s.x - v) < 8] for v in (1602.3, 1001.4))
+        return float(a.max() / b.max()) if len(a) and len(b) else np.nan
+    return ratio(xcal), ratio(xycal)
+
+
+def _unknown(value):
+    return pd.isna(value) or str(value).strip() in ("", "?", "nan")
+
+
+def _names(samples):
+    return ", ".join(NAMES[s] for s in samples)
+
+
+def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None, ycalmodels=None,
+                        resolution=None, neon=None, units=lambda sample: "cm-1", max_error=1.0,
+                        skipped=None):
+    """One row of the status table.
+
+    Args:
+        df: all rows of the participant, as saved by spectraframe_load.py
+        certificates: ids of the intensity standards for this laser wavelength
+        calmodels, ycalmodels: folders of the saved models, None if not calibrated
+        resolution: row of resolution_summary.csv, or None
+        neon: matched Ne peaks of this optical path (matched_peaks.csv), or None
+        units: function giving the x axis units of a sample
+        max_error: mean sample peak error in cm-1 that is still good
+        skipped: reason of the skip flag, or None
+    """
+    all_subtracted = df[df["background"] == "BACKGROUND_SUBTRACTED"]
+    rows = df[(df["laser_wl"] == laser_wl) & (df["optical_path"] == optical_path)]
+    subtracted = all_subtracted[(all_subtracted["laser_wl"] == laser_wl) & (all_subtracted["optical_path"] == optical_path)]
+    raw = rows[rows["background"] != "BACKGROUND_SUBTRACTED"]
+    raw = raw[raw["overexposed"] != "HDR_MERGE"]
+    first = rows.iloc[0]
+    good, bad, missing, numbers = [], [], [], {}
+
+    present = {s: len(of_sample(raw[raw["background"] != "BACKGROUND_ONLY"], s)) > 0
+               or len(of_sample(subtracted, s)) > 0 for s in SAMPLES}
+    used = {s: len(of_sample(subtracted, s)) > 0 for s in SAMPLES}
+    presence = {s: "yes" if used[s] else "no background" if present[s] else "-" for s in SAMPLES}
+
+    # wavenumber
+    model = None if calmodels is None else load_calibration_model(laser_wl, optical_path, calmodels)
+    try:
+        errors = peak_errors(subtracted, model, units)
+    except Exception as err:
+        errors = pd.DataFrame(columns=["before", "after"], dtype=float)
+        bad.append(f"sample peaks cannot be checked ({err})")
+    both = errors.dropna(subset=["before", "after"]) if model is not None else errors
+    before, after = (float(both[c].abs().mean()) if both[c].notna().any() else np.nan for c in ("before", "after"))
+    numbers.update(error_before=before, error_after=after)
+    if model is None:
+        x_state = "not calibrated"
+        cause = [NAMES[s] for s in ("Neon", "S0B") if not used[s]]
+        reason = skipped or (f"no usable {' and '.join(cause)}" if cause else "the calibration failed")
+        bad.append(f"no wavenumber calibration: {reason}")
+        if np.isfinite(before):
+            good.append(f"original axis within {before:.1f} cm-1") if before <= max_error else bad.append(
+                f"original axis off by {before:.1f} cm-1")
+    elif not np.isfinite(after):
+        x_state = "not verified"
+        bad.append("calibrated peak positions cannot be verified")
+    else:
+        x_state = "good" if after <= max_error else "poor"
+        change = f"{after:.2f} cm-1" + (f" (was {before:.2f})" if np.isfinite(before) else "")
+        good.append(f"mean peak error {change}") if x_state == "good" else bad.append(f"mean peak error {change}")
+        if np.isfinite(before) and after > before + .2:
+            bad.append("calibration makes the peak positions worse")
+        far = both[both["after"].abs() > 3 * max_error]
+        if len(far):
+            bad.append("peaks off by more than %g cm-1: " % (3 * max_error) + ", ".join(
+                f"{NAMES[s]} {r:.0f} ({a:+.1f})" for s, r, a in zip(far["sample"], far["reference"], far["after"])))
+    if neon is not None and len(neon):
+        numbers["neon_error_nm"] = float((neon["spe"] - neon["reference"]).abs().median())
+
+    # intensity
+    standards = find_intensity_standards(all_subtracted, laser_wl, optical_path, certificates)
+    y_state = "no standard"
+    if not certificates:
+        y_state = "no certificate"
+        missing.append(f"no certified intensity standard exists for {laser_wl:.0f} nm")
+    elif not standards:
+        missing.append(f"intensity standard for {laser_wl:.0f} nm")
+    else:
+        source = {r["optical_path"] for r in standards.values()} - {optical_path}
+        shared = f" (measured on {', '.join(sorted(source))})" if source else ""
+        numbers["intensity_standard"] = ", ".join(standards) + shared
+        models = [] if ycalmodels is None or model is None else load_ycalibration_models(
+            laser_wl, optical_path, ycalmodels)
+        if not models:
+            y_state = "not calibrated"
+            if model is not None:
+                bad.append("intensity calibration failed")
+        else:
+            try:
+                ratios = corrected_pst_ratio(subtracted, model, models[0])
+            except Exception:
+                ratios = (np.nan, np.nan)
+            if ratios is None:
+                y_state = "not verified"
+            elif np.isfinite(ratios[1]) and ratios[1] > 0:
+                y_state = "good"
+                good.append("intensity corrected" + shared)
+                numbers["pst_ratio_before"], numbers["pst_ratio_after"] = ratios
+            else:
+                y_state = "poor"
+                dark = [cert for cert, r in standards.items() if np.mean(r["spectrum"].y) < 0]
+                bad.append("intensity correction gives no valid values" + (
+                    f": the background of {', '.join(dark)} is stronger than its spectrum" if dark else ""))
+
+    # resolution
+    # CWA 18133 limits the width of the Ne lines, not the spectral resolution from calcite
+    r_state = "not available"
+    if resolution is not None and pd.notna(resolution["max_neon_fwhm_nm"]):
+        width = float(resolution["max_neon_fwhm_nm"])
+        numbers["neon_width_nm"] = width
+        r_state = "within CWA limit" if str(resolution["within_cwa_boundary"]) == "True" else "outside CWA limit"
+        if r_state == "outside CWA limit":
+            bad.append(f"Ne lines up to {width:.2f} nm wide, the CWA limit is 0.8 nm")
+        value, centre = resolution["spectral_resolution"], resolution["calcite_center"]
+        if pd.notna(value) and abs(centre - CALCITE) >= 3:
+            bad.append(f"spectral resolution not valid, calcite peak at {centre:.0f} instead of 1086 cm-1")
+        elif pd.notna(value) and str(resolution["sres_plausible"]) == "False":
+            bad.append("spectral resolution not reliable, the calcite peak is narrower than the Ne lines")
+        elif pd.notna(value):
+            numbers["resolution"] = float(value)
+            good.append(f"spectral resolution {value:.1f} cm-1")
+        if str(resolution["uniform_grid"]) == "True":
+            bad.append("axis resampled by the instrument software")
+
+    # data
+    absent = [s for s in SAMPLES if not present[s]]
+    if absent:
+        missing.append(_names(absent))
+    unused = [s for s in SAMPLES if present[s] and not used[s]]
+    if unused:
+        missing.append("background of " + _names(unused))
+    lost = {os.path.basename(str(f)) for f in raw["file_name"] if not os.path.isfile(str(f))}
+    if "?" in lost:
+        unnamed = raw["file_name"].map(lambda f: os.path.basename(str(f)) == "?")
+        missing.append(f"file names of {unnamed.sum()} spectra ("
+                       + _names([s for s in SAMPLES if len(of_sample(raw[unnamed], s))]) + ")")
+    lost = sorted(lost - {"?"})
+    if lost:
+        rows_lost = raw[raw["file_name"].map(lambda f: os.path.basename(str(f)) in lost)]
+        kinds = {NAMES[s]: len(of_sample(rows_lost, s)) for s in SAMPLES}
+        missing.append("files named in the template: " + (", ".join(lost) if len(lost) <= 3 else f"{len(lost)} (" + ", ".join(
+            f"{k} {n}" for k, n in kinds.items() if n) + ")"))
+    snr = {}
+    for s in SAMPLES:
+        spectra = of_sample(subtracted, s)
+        if s == "Neon":  # the merged spectrum has another scale
+            spectra = spectra[spectra["overexposed"] != "HDR_MERGE"]
+        values = [signal_to_noise(v, SNR_PEAKS.get(s)) for v in spectra["spectrum"] if hasattr(v, "y") and len(v.y) > 20]
+        if values and np.isfinite(values).any():
+            # the calibration uses all Neon spectra, but only the first spectrum of the other samples;
+            # TiPS is measured at several laser powers and is not used in the calibration
+            snr[s] = np.nanmax(values) if s in ("Neon", "TiPS_PS", "TiPS_Ti") else values[0]
+            if snr[s] < SNR_MIN <= np.nanmax(values):
+                bad.append(f"the first spectrum of {NAMES[s]} is used, but another one has less noise")
+    numbers.update({f"snr_{s}": round(v, 1) for s, v in snr.items()})
+    noisy = {s: v for s, v in snr.items() if v < SNR_MIN}
+    if noisy:
+        bad.append(f"signal to noise below {SNR_MIN}, the CWA minimum: " + ", ".join(f"{NAMES[s]} ({v:.0f})" for s, v in noisy.items()))
+    elif snr and min(snr.values()) >= SNR_IDEAL:
+        good.append(f"signal to noise above {SNR_IDEAL} for all samples")
+    elif snr:
+        low = min(snr, key=snr.get)
+        good.append(f"signal to noise above {SNR_MIN} for all samples (lowest {snr[low]:.0f}, {NAMES[low]})")
+    negative = [s for s in SAMPLES if any(hasattr(v, "y") and np.mean(v.y) < 0 for v in of_sample(subtracted, s)["spectrum"])]
+    if negative:
+        bad.append("wrong intensities (negative) in some spectra of " + _names(negative))
+    measured = raw[raw["background"] != "BACKGROUND_ONLY"]
+    over = [s for s in SAMPLES if len(of_sample(measured, s))
+            and of_sample(measured, s)["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all()]
+    if over:
+        bad.append("all spectra overexposed: " + _names(over))
+    powers = of_sample(measured, "TiPS_Ti")
+    if len(powers) and max(powers[c].nunique() for c in ("laser_power_percent", "laser_power_mW")) < 2:
+        missing.append("TiPS TiO2 at more than one laser power")
+    details = [n for c, n in (("instrument_make", "make"), ("instrument_model", "model"), ("grating", "grating"))
+               if _unknown(first[c])]
+    if details:
+        missing.append("instrument details: " + ", ".join(details))
+
+    if model is None:
+        overall = NOT_CALIBRATED
+    else:
+        overall = REMARKS if bad or missing else GOOD
+    return {
+        "optical_path": optical_path, "laser_wl": int(laser_wl), "provider": first["provider"],
+        "instrument": " ".join(str(first[c]) for c in ("instrument_make", "instrument_model") if not _unknown(first[c])) or "not given",
+        "grating": "" if _unknown(first["grating"]) else first["grating"],
+        "overall": overall, "wavenumber": x_state, "intensity": y_state, "resolution_state": r_state,
+        "good": "; ".join(good), "problems": "; ".join(bad), "missing": "; ".join(missing), "files": lost,
+        **numbers, **presence}
+
+
+def mark_supporting(status):
+    """Optical paths of a calibrated participant with only some calibration materials are not a failure."""
+    status = status.copy()
+    for (_, laser_wl), rows in status.groupby(["key", "laser_wl"]):
+        calibrated = rows.loc[rows["overall"] != NOT_CALIBRATED, "optical_path"].tolist()
+        if not calibrated:
+            continue
+        for i in rows.index[rows["overall"] == NOT_CALIBRATED]:
+            columns = ["overall", "wavenumber", "intensity", "resolution_state", "good", "missing", "intensity_standard"]
+            status.loc[i, [c for c in columns if c in status]] = [SUPPORTING] + [""] * (len([c for c in columns if c in status]) - 1)
+            status.loc[i, "problems"] = f"incomplete set, samples are calibrated on {', '.join(calibrated)}"
+    return status
+
+
+def units_of(config, key):
+    """x axis units per sample, as spectraframe_calibrate.py reads them."""
+    return lambda sample: get_config_units(
+        config, key, tag="si" if sample in ("S0B", "S0N") else "ne" if sample == "Neon" else sample.lower())

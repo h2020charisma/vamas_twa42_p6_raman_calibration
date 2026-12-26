@@ -34,6 +34,8 @@ matched_peaks = None
 for key in upstream["spectracal_*"].keys():
     matched_peaks_file = upstream["spectracal_*"][key]["matched_peaks"]
     _matched_peaks = pd.read_csv(matched_peaks_file)
+    if _matched_peaks.empty:  # calibration skipped
+        continue
     if matched_peaks is None:
         matched_peaks = _matched_peaks
     else:

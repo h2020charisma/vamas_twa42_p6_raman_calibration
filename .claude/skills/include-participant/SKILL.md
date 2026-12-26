@@ -22,8 +22,11 @@ configured folder (same samples, file names and dates). Key: `P6_` + folder numb
 Never edit the participant's template; save a corrected copy next to it (`..._fixed.xlsx`, `..._OPfix.xlsx`).
 Write it with Excel (`uv run --with pywin32`), openpyxl drops the dropdowns. Usual repairs:
 
-- file names that differ from the disk, missing subfolders, the same name in several subfolders: enter paths
-  relative to `path` of the config entry
+- missing subfolders: if all files are in one folder, set it in `path` of the config entry, or in
+  `subfolders.optical_paths` if there is one folder per optical path. If they are in several folders, add the
+  subfolder to each file name in the template, relative to `path`
+- file names that differ from the disk: correct them in the template after reading the participant's readme. Never
+  match files by similar names: a background row may hold the name of the spectrum itself
 - Neon or LED under an optical path without a laser wavelength: enter them under the optical path of the samples,
   if the grating and the spectral range are the same. Calibration works per laser wavelength + optical path
 - wrong background flag, empty optical path, exposure time that contradicts the file name
@@ -37,10 +40,13 @@ of the config entry and in the report to the user.
 Copy a similar entry: `template`, `path`, `notes`, `exclude_cols`. Spectra are paired with their background by all
 columns that are NOT in `exclude_cols`, so list whatever differs between the two (usually power, temperature,
 humidity, overexposed) but keep `integration_time_ms`. Options are documented in `README_config.md`:
-`units`, `intensity_units`, `preprocess.trim_axes`, `find_kw`, `prominence_coeff`, `skip_files`, `background.skip`.
+`units`, `intensity_units`, `preprocess.trim_axes`, `find_kw`, `prominence_coeff`, `skip`, `skip_files`, `background.skip`.
 Edit the JSON as text (keep the line endings and other entries) and compare the parsed result with the old one.
-Add the key at the END of `dataset_key` and, only if it has Neon and silicon under one optical path, `calibration_key` in `env.yaml`: the
+Add the key at the END of `dataset_key` and `calibration_key` in `env.yaml`: the
 position in the list is part of the product file names.
+
+Data that cannot be used stay in the config with a reason, `"skip": {"calibration": "no Neon spectra"}`, see
+`README_config.md`. `P6_xxxx_old` with `"skip": {"all": ...}` is for an older copy and stays out of `env.yaml`.
 
 `CHECK template KEY`: no missing files, no file used twice, nothing left on disk, optical paths have a wavelength.
 
@@ -92,7 +98,14 @@ With the chosen options: `spectracaly_KEY` and `spectrares_KEY`, same command as
 - `resolution_summary*.csv`: `calcite_center` close to 1085.9, otherwise the width is meaningless;
   `uniform_grid` True means that the vendor resampled the axis
 
+- an optical path without LED or NIST SRM uses the one of another path with the same laser and grating
+- "background is stronger than its spectrum" for the LED: its background was measured with the LED on, or swapped
+
 ## 7. Report
+
+`uv run ploomber build --partially participants_status --skip-upstream --force --env--interpolator pchippolyinverse`
+writes the table of all participants (good, bad, missing) to `assessment/participants_status` as html and Excel. Two
+optical paths with the same numbers are a sign of copied files.
 
 Say what was corrected in the template, which options were needed and why, sample errors before and after, and what
 only the participant can confirm. A failed or skipped step is reported as such. If a fix needs pipeline code, make it a

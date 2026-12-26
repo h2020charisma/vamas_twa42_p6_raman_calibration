@@ -26,12 +26,7 @@ from scipy.signal import find_peaks
 warnings.filterwarnings("ignore")
 sys.path.insert(0, os.getcwd())  # src/
 
-# cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL)
-REFERENCES = {
-    "S0B": [520.45], "S0N": [520.45], "CAL": [281.26, 711.8, 1085.9],
-    "PST": [620.9, 1001.4, 1031.8, 1602.3, 3054.3],
-    "APAP": [390.9, 857.9, 1168.5, 1323.9, 1648.4, 2931.1],
-}
+from status_utils import REFERENCES, peak_position as position  # noqa: E402
 
 
 def settings():
@@ -54,24 +49,6 @@ def strongest(spe, n=5, lo=110, hi=3300):
         return []
     pos, info = find_peaks(y, prominence=np.ptp(y) * .05)
     return [round(float(v), 1) for v in x[pos[np.argsort(-info["prominences"])][:n]]]
-
-
-def position(spe, near, window=12):
-    """Peak position by a parabola through the top of the highest point near a reference."""
-    keep = np.flatnonzero(abs(spe.x - near) < window)
-    if len(keep) < 5:
-        return None
-    x, y = spe.x[keep], spe.y[keep]
-    i = int(np.argmax(y))
-    edge = np.median(np.r_[y[:2], y[-2:]])
-    if i in (0, len(y) - 1) or y[i] - edge < 5 * np.median(abs(np.diff(y))) / 2:
-        return None
-    top = np.flatnonzero(y - edge > .6 * (y[i] - edge))
-    top = top[abs(top - i) <= max(2, len(top))]
-    if len(top) < 3:
-        top = np.arange(i - 1, i + 2)
-    a, b, _ = np.polyfit(x[top] - x[i], y[top], 2)
-    return float(x[i] - b / (2 * a)) if a < 0 else float(x[i])
 
 
 def coverage(env, config, args):

@@ -85,7 +85,8 @@ status = status_utils.mark_supporting(pd.DataFrame(rows))
 skipped = {k: r for k in _config["templates"] if (r := get_skip_reason(_config, k, "all"))}
 unused = [{"key": k, "overall": status_utils.NOT_USED, "problems": "in the configuration, but not in dataset_key"}
           for k in _config["templates"] if k not in dataset_key and k not in skipped]
-unused += [{"key": k, "optical_path": path, "overall": status_utils.NOT_USED, "problems": reason}
+unused += [{"key": k, "optical_path": path, "overall": status_utils.NOT_USED, "problems": reason,
+            "needed_calibration": "the correct files of this optical path"}
            for k in dataset_key
            for path, reason in _config["templates"][k].get("skip", {}).get("optical_paths", {}).items()]
 status = pd.concat([status, pd.DataFrame(unused)], ignore_index=True) if unused else status
@@ -100,10 +101,11 @@ status["laser_wl"] = status["laser_wl"].astype("Int64")
 
 ID = {"key": "Participant", "provider": "Provider", "laser_wl": "Laser, nm", "optical_path": "Optical path"}
 summary_table = status[[*ID, "instrument", "overall", "wavenumber", "intensity", "resolution_state",
-                        "good", "problems", "missing"]].rename(columns={
+                        "twinning", "good", "problems", "needed_calibration", "needed_twinning"]].rename(columns={
                             **ID, "instrument": "Instrument", "overall": "Overall", "wavenumber": "Wavenumber",
                             "intensity": "Intensity", "resolution_state": "Resolution", "good": "What is good",
-                            "problems": "Problems", "missing": "Missing"})
+                            "problems": "Problems", "twinning": "Twinning", "needed_calibration": "Needed for calibration (CWA 18133)",
+                            "needed_twinning": "Needed for twinning (CWA 18134)"})
 samples_table = status[[*ID, *status_utils.SAMPLES]].rename(columns={**ID, **status_utils.NAMES})
 samples_table["Intensity standard"] = status.get("intensity_standard", pd.Series(dtype=str)).fillna("-")
 snr_table = status[[*ID]].rename(columns=ID)
@@ -123,10 +125,10 @@ files_table = pd.DataFrame([(k, p, f) for k, p, files in zip(status["key"], stat
                            columns=["Participant", "Optical path", "File in the template, not found"])
 
 COLOURS = {
-    **dict.fromkeys([status_utils.GOOD, "good", "within CWA limit", "yes"], "#d5efd8"),
-    **dict.fromkeys([status_utils.REMARKS, "not verified", "not valid", "outside CWA limit", "no background"], "#fdeeba"),
+    **dict.fromkeys([status_utils.GOOD, status_utils.READY, "good", "within CWA limit", "yes"], "#d5efd8"),
+    **dict.fromkeys([status_utils.REMARKS, status_utils.NOT_READY, "not verified", "not valid", "outside CWA limit", "no background"], "#fdeeba"),
     **dict.fromkeys([status_utils.NOT_CALIBRATED, "not calibrated", "poor", "no standard", "-"], "#f8d0cb"),
-    **dict.fromkeys([status_utils.SUPPORTING, status_utils.NOT_USED, "no certificate", "not available"], "#e8e8e8")}
+    **dict.fromkeys([status_utils.SUPPORTING, status_utils.NOT_USED, status_utils.NOT_POSSIBLE, "no certificate", "not available"], "#e8e8e8")}
 
 
 def snr_colour(value):
@@ -162,9 +164,12 @@ display(HTML(f"<p>{escape(context)}. {status["key"].nunique()} data sets, {statu
 display(HTML(
     f"<p><b>Good</b>: the mean error of the calcite, polystyrene, paracetamol and silicon peaks after calibration is at most "
     f"{float(max_error):g} cm⁻¹ (a limit chosen for this table, not one of the standard), the intensity correction works, the "
-    "Ne lines are narrower than the CWA 18133 limit (0.8 nm), the signal to noise is above 8 and nothing is missing. <b>Usable, with remarks</b>: calibrated, see the problems and "
-    "missing items. <b>Not calibrated</b>: no Neon or silicon, or the calibration failed. <b>Calibration spectra only</b>: "
-    "the samples are measured and calibrated on another optical path. <b>Not used</b>: left out on purpose.</p>"))
+    "Ne lines are narrower than the CWA 18133 limit (0.8 nm), the signal to noise is above 8 and nothing is needed for the calibration. <b>Usable, with remarks</b>: calibrated, see the problems and "
+    "what is needed. <b>Not calibrated</b>: no Neon or silicon, or the calibration failed. <b>Calibration spectra only</b>: "
+    "the samples are measured and calibrated on another optical path. <b>Not used</b>: left out on purpose.</p>"
+    f"<p><b>Twinning</b> does not count for the overall state. <b>Data complete</b>: TiPS TiO₂ at {status_utils.MIN_POWERS} or more laser powers with "
+    "background, power in mW and % and exposure time, and both calibrations work. Two instruments can be twinned if both "
+    "have complete data at the same laser wavelength and the same power levels.</p>"))
 show(summary_table)
 toc_heading("Samples", "h2")
 show(samples_table)

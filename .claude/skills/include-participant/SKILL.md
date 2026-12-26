@@ -107,7 +107,7 @@ With the chosen options: `spectracaly_KEY` and `spectrares_KEY`, same command as
 ## 7. Report
 
 `uv run ploomber build --partially participants_status --skip-upstream --force --env--interpolator pchippolyinverse`
-writes the table of all participants (good, bad, missing) to `assessment/participants_status` as html and Excel. Two
+writes the table of all participants (what is good, the problems, what is needed for calibration and for twinning) to `assessment/participants_status` as html and Excel. Two
 optical paths with the same numbers are a sign of copied files.
 
 Say what was corrected in the template, which options were needed and why, sample errors before and after, and what

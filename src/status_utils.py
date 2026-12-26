@@ -9,7 +9,7 @@ import pandas as pd
 from ramanchada2.spectrum import Spectrum
 
 from utils import (calibrate_sample, find_intensity_standards, get_config_units,
-                   load_calibration_model, load_ycalibration_models, trim_sample)
+                   load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample)
 
 # cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL)
 REFERENCES = {
@@ -23,6 +23,9 @@ NAMES = {"Neon": "Neon", "S0B": "silicon S0B", "S0N": "silicon S0N", "CAL": "cal
 GOOD, REMARKS, NOT_CALIBRATED = "Good", "Usable, with remarks", "Not calibrated"
 SUPPORTING = "Calibration spectra only"
 NOT_USED = "Not used"
+READY, NOT_READY, NOT_POSSIBLE = "data complete", "data incomplete", "not possible"
+CALIBRATION_SAMPLES = [s for s in SAMPLES if not s.startswith("TiPS")]
+MIN_POWERS = 5  # CWA 18134, section 6.2
 CALCITE = 1085.9
 # CWA 18133 Table 3: SNR = (S - B) / N of the peaks to be analysed
 SNR_MIN, SNR_IDEAL = 8, 100
@@ -135,10 +138,69 @@ def _names(samples):
     return ", ".join(NAMES[s] for s in samples)
 
 
+def _lost_files(raw, samples, all_lost):
+    """What to ask for if files named in the template are not in the data folder."""
+    found = []
+    for s in samples:
+        names = {os.path.basename(str(f)) for f in of_sample(raw, s)["file_name"]}
+        lost = sorted((names & all_lost) - {"?"})
+        if "?" in names & all_lost:
+            unnamed = of_sample(raw, s)["file_name"].map(lambda f: os.path.basename(str(f)) == "?")
+            found.append(f"file names of {unnamed.sum()} {NAMES[s]} spectra")
+        if lost:
+            found.append(f"{NAMES[s]} files: {', '.join(lost)}" if len(lost) <= 3 else f"{len(lost)} {NAMES[s]} files, see the list")
+    return found
+
+
+def twinning_needs(measured, subtracted, x_state, y_state, certificates):
+    """State and missing data for twinning, CWA 18134: TiPS TiO2 at 5 or more known laser powers.
+
+    Args:
+        measured: rows of the optical path as measured, without the background spectra
+        subtracted: rows with subtracted background
+    """
+    tips, usable = of_sample(measured, "TiPS_Ti"), of_sample(subtracted, "TiPS_Ti")
+    needs = []
+    if not certificates:
+        return NOT_POSSIBLE, ["no certified intensity standard exists for this laser"]
+    if x_state == "not calibrated":
+        needs.append("the wavenumber calibration")
+    if y_state != "good":
+        needs.append("the intensity calibration")
+    rows = tips if len(tips) else usable
+    if not len(rows):
+        return NOT_READY, needs + [f"TiPS TiO2 at {MIN_POWERS} or more laser powers, with background"]
+    if not len(usable):
+        needs.append("background of TiPS TiO2")
+    elif usable["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all():
+        needs.append("TiPS TiO2 that is not overexposed")
+    if len(tips) and not len(usable) and tips["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all():
+        needs.append("TiPS TiO2 that is not overexposed")
+    percent, power, time = (rows[c].map(parse_numeric_value) if c in rows else pd.Series(np.nan, rows.index)
+                            for c in ("laser_power_percent", "laser_power_mW", "integration_time_ms"))
+    lit = (percent != 0) & (power != 0)
+    percent, power, time = percent[lit], power[lit], time[lit]
+    same_percent = percent.nunique() == 1 and power.max() > 1.5 * power.min()
+    count = percent.nunique() if percent.notna().any() and not same_percent else power.nunique()
+    if count < MIN_POWERS:
+        needs.append(f"TiPS TiO2 at {MIN_POWERS} or more laser powers (now {count})")
+    level = "laser_power_percent" if percent.notna().any() else "laser_power_mW"  # % is only a name
+    if len(usable) and usable[level].nunique() < min(count, MIN_POWERS) and not same_percent:
+        needs.append("background of TiPS TiO2 for every exposure time and power")
+    for name, bad in (("laser power in %", (percent.isna() & percent.notna().any()) | same_percent), ("laser power in mW", power.isna()),
+                      ("exposure time", time.isna())):
+        if bad.any():
+            needs.append(f"{name} of " + ("TiPS TiO2" if bad.all() else f"{bad.sum()} of the {len(bad)} TiPS TiO2 spectra"))
+    return (NOT_READY if needs else READY), needs
+
+
 def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None, ycalmodels=None,
                         resolution=None, neon=None, units=lambda sample: "cm-1", max_error=1.0,
                         skipped=None):
     """One row of the status table.
+
+    needed_calibration and needed_twinning list what to ask the participant for. Only the
+    calibration counts for the overall state.
 
     Args:
         df: all rows of the participant, as saved by spectraframe_load.py
@@ -156,7 +218,7 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
     raw = rows[rows["background"] != "BACKGROUND_SUBTRACTED"]
     raw = raw[raw["overexposed"] != "HDR_MERGE"]
     first = rows.iloc[0]
-    good, bad, missing, numbers = [], [], [], {}
+    good, bad, needed, numbers = [], [], [], {}
 
     present = {s: len(of_sample(raw[raw["background"] != "BACKGROUND_ONLY"], s)) > 0
                or len(of_sample(subtracted, s)) > 0 for s in SAMPLES}
@@ -202,9 +264,9 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
     y_state = "no standard"
     if not certificates:
         y_state = "no certificate"
-        missing.append(f"no certified intensity standard exists for {laser_wl:.0f} nm")
+        bad.append(f"no certified intensity standard exists for {laser_wl:.0f} nm")
     elif not standards:
-        missing.append(f"intensity standard for {laser_wl:.0f} nm")
+        needed.append(f"intensity standard for {laser_wl:.0f} nm (LED or NIST SRM), with background")
     else:
         source = {r["optical_path"] for r in standards.values()} - {optical_path}
         shared = f" (measured on {', '.join(sorted(source))})" if source else ""
@@ -229,6 +291,7 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
             else:
                 y_state = "poor"
                 dark = [cert for cert, r in standards.items() if np.mean(r["spectrum"].y) < 0]
+                needed += [f"background of {cert}, measured with the LED off" for cert in dark]
                 bad.append("intensity correction gives no valid values" + (
                     f": the background of {', '.join(dark)} is stronger than its spectrum" if dark else ""))
 
@@ -253,23 +316,14 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
             bad.append("axis resampled by the instrument software")
 
     # data
-    absent = [s for s in SAMPLES if not present[s]]
+    absent = [s for s in CALIBRATION_SAMPLES if not present[s]]
     if absent:
-        missing.append(_names(absent))
-    unused = [s for s in SAMPLES if present[s] and not used[s]]
+        needed.insert(0, _names(absent))
+    unused = [s for s in CALIBRATION_SAMPLES if present[s] and not used[s]]
     if unused:
-        missing.append("background of " + _names(unused))
+        needed.append("background of " + _names(unused))
     lost = {os.path.basename(str(f)) for f in raw["file_name"] if not os.path.isfile(str(f))}
-    if "?" in lost:
-        unnamed = raw["file_name"].map(lambda f: os.path.basename(str(f)) == "?")
-        missing.append(f"file names of {unnamed.sum()} spectra ("
-                       + _names([s for s in SAMPLES if len(of_sample(raw[unnamed], s))]) + ")")
-    lost = sorted(lost - {"?"})
-    if lost:
-        rows_lost = raw[raw["file_name"].map(lambda f: os.path.basename(str(f)) in lost)]
-        kinds = {NAMES[s]: len(of_sample(rows_lost, s)) for s in SAMPLES}
-        missing.append("files named in the template: " + (", ".join(lost) if len(lost) <= 3 else f"{len(lost)} (" + ", ".join(
-            f"{k} {n}" for k, n in kinds.items() if n) + ")"))
+    needed += _lost_files(raw, CALIBRATION_SAMPLES, lost)
     snr = {}
     for s in SAMPLES:
         spectra = of_sample(subtracted, s)
@@ -286,12 +340,16 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
     noisy = {s: v for s, v in snr.items() if v < SNR_MIN}
     if noisy:
         bad.append(f"signal to noise below {SNR_MIN}, the CWA minimum: " + ", ".join(f"{NAMES[s]} ({v:.0f})" for s, v in noisy.items()))
+        weak = [s for s in noisy if s in CALIBRATION_SAMPLES]
+        needed += [f"{_names(weak)} with a stronger signal (longer exposure)"] if weak else []
     elif snr and min(snr.values()) >= SNR_IDEAL:
         good.append(f"signal to noise above {SNR_IDEAL} for all samples")
     elif snr:
         low = min(snr, key=snr.get)
         good.append(f"signal to noise above {SNR_MIN} for all samples (lowest {snr[low]:.0f}, {NAMES[low]})")
-    negative = [s for s in SAMPLES if any(hasattr(v, "y") and np.mean(v.y) < 0 for v in of_sample(subtracted, s)["spectrum"])]
+    dark = subtracted["laser_power_mW"].map(parse_numeric_value) == 0  # a background spectrum minus itself
+    negative = [s for s in SAMPLES if any(hasattr(v, "y") and np.mean(v.y) < 0 for v in of_sample(
+        subtracted[~dark | (subtracted["sample"] == "Neon")], s)["spectrum"])]
     if negative:
         bad.append("wrong intensities (negative) in some spectra of " + _names(negative))
     measured = raw[raw["background"] != "BACKGROUND_ONLY"]
@@ -299,24 +357,26 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
             and of_sample(measured, s)["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all()]
     if over:
         bad.append("all spectra overexposed: " + _names(over))
-    powers = of_sample(measured, "TiPS_Ti")
-    if len(powers) and max(powers[c].nunique() for c in ("laser_power_percent", "laser_power_mW")) < 2:
-        missing.append("TiPS TiO2 at more than one laser power")
+        if set(over) & set(CALIBRATION_SAMPLES):
+            needed.append(_names([s for s in over if s in CALIBRATION_SAMPLES]) + " that is not overexposed")
     details = [n for c, n in (("instrument_make", "make"), ("instrument_model", "model"), ("grating", "grating"))
                if _unknown(first[c])]
     if details:
-        missing.append("instrument details: " + ", ".join(details))
+        needed.append("instrument details: " + ", ".join(details))
 
     if model is None:
         overall = NOT_CALIBRATED
     else:
-        overall = REMARKS if bad or missing else GOOD
+        overall = REMARKS if bad or needed else GOOD
+    twinning, needed_twinning = twinning_needs(measured, subtracted, x_state, y_state, certificates)
+    needed_twinning += _lost_files(raw, ["TiPS_PS", "TiPS_Ti"], lost)
     return {
         "optical_path": optical_path, "laser_wl": int(laser_wl), "provider": first["provider"],
         "instrument": " ".join(str(first[c]) for c in ("instrument_make", "instrument_model") if not _unknown(first[c])) or "not given",
         "grating": "" if _unknown(first["grating"]) else first["grating"],
         "overall": overall, "wavenumber": x_state, "intensity": y_state, "resolution_state": r_state,
-        "good": "; ".join(good), "problems": "; ".join(bad), "missing": "; ".join(missing), "files": lost,
+        "good": "; ".join(good), "problems": "; ".join(bad), "needed_calibration": "; ".join(needed),
+        "twinning": twinning, "needed_twinning": "; ".join(needed_twinning), "files": sorted(lost - {"?"}),
         **numbers, **presence}
 
 
@@ -328,7 +388,8 @@ def mark_supporting(status):
         if not calibrated:
             continue
         for i in rows.index[rows["overall"] == NOT_CALIBRATED]:
-            columns = ["overall", "wavenumber", "intensity", "resolution_state", "good", "missing", "intensity_standard"]
+            columns = ["overall", "wavenumber", "intensity", "resolution_state", "twinning", "good",
+                       "needed_calibration", "needed_twinning", "intensity_standard"]
             status.loc[i, [c for c in columns if c in status]] = [SUPPORTING] + [""] * (len([c for c in columns if c in status]) - 1)
             status.loc[i, "problems"] = f"incomplete set, samples are calibrated on {', '.join(calibrated)}"
     return status

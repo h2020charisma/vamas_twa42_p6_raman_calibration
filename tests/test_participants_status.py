@@ -31,7 +31,7 @@ def _row(sample, optical_path, offset=2.0, **kw):
     y = np.random.default_rng(0).normal(1, .1, len(X)) + sum(100 * np.exp(-((X - offset - r) / 4) ** 2) for r in refs)
     return {"sample": sample, "optical_path": optical_path, "laser_wl": 532, "grating": 600, "overexposed": "NO",
             "background": "BACKGROUND_SUBTRACTED", "file_name": __file__, "provider": "A", "instrument_make": "B",
-            "instrument_model": "C", "laser_power_percent": 1, "laser_power_mW": 1, "spectrum": Spectrum(x=X, y=y), **kw}
+            "instrument_model": "C", "integration_time_ms": 100, "laser_power_percent": 1, "laser_power_mW": 1, "spectrum": Spectrum(x=X, y=y), **kw}
 
 
 def test_standard_of_the_same_optical_path_is_preferred():
@@ -66,12 +66,13 @@ def test_missing_items_and_the_reason_for_no_calibration():
     assert "no Neon spectra" in row["problems"]
     assert row["CAL"] == "no background" and row["S0B"] == "yes" and row["Neon"] == "-"
     for text in ("intensity standard", "background of calcite", "lost.txt", "Neon, silicon S0N, paracetamol"):
-        assert text in row["missing"]
+        assert text in row["needed_calibration"]
+    assert "TiPS TiO2 at 5 or more" in row["needed_twinning"]
 
 
 def test_good_row(monkeypatch, tmp_path):
     samples = [s for s in status_utils.SAMPLES if s != "TiPS_Ti"]
-    df = pd.DataFrame([_row(s, "OP1") for s in samples] + [_row("TIPS_Ti", "OP1", laser_power_percent=p) for p in (1, 10)]
+    df = pd.DataFrame([_row(s, "OP1") for s in samples] + [_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2) for p in (5, 10, 20, 50, 100)]
                       + [_row(LED, "OP1")])
     df = pd.concat([df, df.assign(background="BACKGROUND_NOT_SUBTRACTED")], ignore_index=True)
     monkeypatch.setattr(status_utils, "load_calibration_model", lambda *a: Shift(2.0))
@@ -80,11 +81,37 @@ def test_good_row(monkeypatch, tmp_path):
     resolution = {"spectral_resolution": 2., "calcite_center": 1086., "within_cwa_boundary": True,
                   "max_neon_fwhm_nm": .2, "sres_plausible": True, "uniform_grid": False}
     row = status_utils.optical_path_status(df, 532, "OP1", [LED], "x", "y", resolution)
-    assert (row["overall"], row["problems"], row["missing"]) == (status_utils.GOOD, "", "")
+    assert (row["overall"], row["problems"], row["needed_calibration"]) == (status_utils.GOOD, "", "")
+    assert (row["twinning"], row["needed_twinning"]) == (status_utils.READY, "")
+
+
+@pytest.mark.parametrize("change, words", [
+    ({"laser_power_percent": 5}, "laser power in %"),
+    ({"laser_power_mW": None}, "laser power in mW"),
+    ({"integration_time_ms": None}, "exposure time"),
+    ({"overexposed": "YES"}, "not overexposed"),
+    ({"background": "BACKGROUND_NOT_SUBTRACTED"}, "background of TiPS TiO2"),
+])
+def test_what_is_needed_for_twinning(change, words):
+    df = pd.DataFrame([{**_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2), **change} for p in (5, 10, 20, 50, 100)])
+    rows = df[df["background"] == "BACKGROUND_SUBTRACTED"]
+    state, needs = status_utils.twinning_needs(df, rows, "good", "good", [LED])
+    assert state == status_utils.NOT_READY and len(needs) == 1 and words in needs[0]
+    assert status_utils.twinning_needs(df, rows, "good", "no certificate", [])[0] == status_utils.NOT_POSSIBLE
+
+
+def test_measured_power_is_enough_for_twinning():
+    df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=None, laser_power_mW=p) for p in (5, 10, 20, 50, 100)])
+    assert status_utils.twinning_needs(df, df, "good", "good", [LED]) == (status_utils.READY, [])
+
+
+def test_too_few_powers_and_dark_spectra_for_twinning():
+    df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2) for p in (0, 5, 10, 20, 50)])
+    assert status_utils.twinning_needs(df, df, "good", "good", [LED])[1] == ["TiPS TiO2 at 5 or more laser powers (now 4)"]
 
 
 def test_optical_path_with_calibration_spectra_only():
-    status = pd.DataFrame({"key": "A", "laser_wl": 532, "optical_path": ["OP1", "OP2"], "good": "", "problems": "", "missing": "x",
+    status = pd.DataFrame({"key": "A", "laser_wl": 532, "optical_path": ["OP1", "OP2"], "good": "", "problems": "", "needed_calibration": "x",
                            "overall": [status_utils.NOT_CALIBRATED, status_utils.REMARKS]})
     assert status_utils.mark_supporting(status)["overall"].tolist() == [status_utils.SUPPORTING, status_utils.REMARKS]
 

@@ -184,6 +184,10 @@ def build_twin_spectra_frame(rows, key, cfg=None):
         if col not in df.columns:
             df[col] = np.nan
         df[col] = df[col].map(parse_numeric_value)
+    if df["laser_power_percent"].isna().all():
+        # the measured mW is what CWA 18134 needs; the percentage only names the power level
+        logger.info(f"{key}: no laser power in %, calculated from the highest measured mW")
+        df["laser_power_percent"] = (100 * df["laser_power_mW"] / df["laser_power_mW"].max()).round(1)
     # dark frames recorded as a 0 % "power level" carry no Raman signal
     dark = (df["laser_power_percent"] == 0) | (df["laser_power_mW"] == 0)
     df = df.loc[~dark].copy()
@@ -349,10 +353,11 @@ class QhiTwinningComponent(TwinningComponent):
     """TwinningComponent with CWA 18134 §6.5 quality-of-harmonization checks.
 
     On top of the parent's derive_model/process (CF = slope_R / slope_T):
-    - _align() intersects the reference and twinned laser-power sets (with an
-      optional percent tolerance) and keeps only common powers on both sides,
+    - _align() pairs the laser powers, one row per power on both sides:
+      power_pairing "order" pairs the lowest with the lowest and so on up to the
+      highest, "percent" only equal percentages (with an optional tolerance),
       so the parent's positional zip in normalize_by_laserpower_time never sees
-      unbalanced frames; fewer than min_powers common powers raises
+      unbalanced frames; fewer than min_powers pairs raises
       NotEnoughPowers at construction time,
     - the normalized twinned intensities are regressed against the reference
       laser power; the parent uses the twinned instrument's own power, which
@@ -372,7 +377,11 @@ class QhiTwinningComponent(TwinningComponent):
         grouping_cols=TWINNING_GROUPING_COLS,
         min_powers=5,
         power_tolerance=0.0,
+        power_pairing="order",
     ):
+        if power_pairing not in ("percent", "order"):
+            raise ValueError(f"power_pairing must be 'percent' or 'order', got {power_pairing!r}")
+        self.power_pairing = power_pairing
         self.min_powers = min_powers
         self.power_tolerance = power_tolerance
         # capture mW means from the replicate frames before average() drops them
@@ -402,13 +411,16 @@ class QhiTwinningComponent(TwinningComponent):
             )
 
     def _align(self):
-        """Intersect the power sets and re-sort both frames by laser power.
+        """Pair the laser powers and re-sort both frames by laser power.
 
         Kills the positional-zip and discarded-sort hazards: after this both
-        frames have identical, ascending, one-row-per-power sets.
+        frames have the same number of rows, one per power, ascending.
         """
         ref = self._power_keyed(self.reference)
         twin = self._power_keyed(self.twinned)
+        percents = None
+        if self.power_pairing == "order":
+            ref, twin, percents = self._pair_by_order(ref, twin)
         common = sorted(set(ref["_pkey"]) & set(twin["_pkey"]))
         self.unpaired_ref_powers = sorted(set(ref["_pkey"]) - set(common))
         self.unpaired_twin_powers = sorted(set(twin["_pkey"]) - set(common))
@@ -419,9 +431,11 @@ class QhiTwinningComponent(TwinningComponent):
             f"{len(ref)} ref vs {len(twin)} twinned rows for {len(common)} powers"
         )
         self.paired_powers = common
+        if percents is not None:
+            self.paired_powers, self.unpaired_ref_powers, self.unpaired_twin_powers = percents
         if len(common) < self.min_powers:
             raise NotEnoughPowers(
-                f"unbalanced power sets: common powers n={len(common)} "
+                f"unbalanced power sets: paired powers n={len(common)} "
                 f"< min_powers={self.min_powers}; unpaired powers (%): "
                 f"reference {self.unpaired_ref_powers}, twinned {self.unpaired_twin_powers}"
             )
@@ -438,6 +452,29 @@ class QhiTwinningComponent(TwinningComponent):
                 )
         self.reference = SpectraFrame.from_dataframe(ref.drop(columns="_pkey"), {})
         self.twinned = SpectraFrame.from_dataframe(twin.drop(columns="_pkey"), {})
+
+    @staticmethod
+    def _pair_by_order(ref, twin):
+        """Pair LP_R1 with LP_T1, LP_R2 with LP_T2 ... by the measured mW.
+
+        The two instruments may use different laser powers (CWA 18134 section 6.2),
+        Formula 1 normalizes them. If one has more powers, evenly spread ones are
+        used, always with the lowest and the highest.
+
+        Returns:
+            ref and twin with the pair number in _pkey, and the percentages:
+            (pairs as "reference/twinned", unpaired reference, unpaired twinned).
+        """
+        n_pairs = min(len(ref), len(twin))
+        frames, unpaired = [], []
+        for frame in (ref, twin):
+            frame = frame.sort_values("laser_power_mW").reset_index(drop=True)
+            picked = np.linspace(0, len(frame) - 1, n_pairs).round().astype(int)
+            unpaired.append(sorted(frame["_pkey"].drop(index=picked)))
+            frames.append(frame.loc[picked].reset_index(drop=True))
+        pairs = [f"{r:g}/{t:g}" for r, t in zip(frames[0]["_pkey"], frames[1]["_pkey"])]
+        ref, twin = (frame.assign(_pkey=range(n_pairs)) for frame in frames)
+        return ref, twin, (pairs, *unpaired)
 
     def _power_keyed(self, frame):
         frame = frame.sort_values(
@@ -521,6 +558,7 @@ class QhiTwinningComponent(TwinningComponent):
         df = pd.DataFrame(
             {
                 "laser_power_percent": ref["laser_power_percent"].values,
+                "laser_power_percent_twinned": twin["laser_power_percent"].values,
                 "laser_power_mW_ref": ref["laser_power_mW"].values,
                 "laser_power_mW_twinned": twin["laser_power_mW"].values,
                 "A_ref": ref["area"].values,
@@ -559,22 +597,24 @@ class QhiTwinningComponent(TwinningComponent):
         does for the fitting powers. Returns an empty frame when either side has
         no validation rows (silent skip, never fails the run).
         """
-        columns = ["laser_power_percent", "A_ref", "A_twinned_harmonized", "Q_HI"]
+        columns = ["laser_power_percent", "laser_power_percent_twinned", "A_ref", "A_twinned_harmonized", "Q_HI"]
         if ref_extra is None or twin_extra is None:
             return pd.DataFrame(columns=columns)
         if len(ref_extra) == 0 or len(twin_extra) == 0:
             return pd.DataFrame(columns=columns)
         ref = _average_keep_mw(ref_extra, self.grouping_cols)
         twin = _average_keep_mw(twin_extra, self.grouping_cols)
-        keys_ref = [_percent_key(v, self.power_tolerance) for v in ref["laser_power_percent"]]
-        keys_twin = [_percent_key(v, self.power_tolerance) for v in twin["laser_power_percent"]]
+        ref, twin = self._power_keyed(ref), self._power_keyed(twin)
+        if self.power_pairing == "order":
+            ref, twin, _ = self._pair_by_order(ref, twin)
+        keys_ref, keys_twin = list(ref["_pkey"]), list(twin["_pkey"])
         common = sorted(set(keys_ref) & set(keys_twin))
         if not common:
             return pd.DataFrame(columns=columns)
         # loc/reset_index drop SpectraFrame back to DataFrame (pandas subclass
         # metadata is not propagated) — rewrap so trim/baseline_snip stay available
-        ref = SpectraFrame(ref.loc[[k in common for k in keys_ref]].reset_index(drop=True))
-        twin = SpectraFrame(twin.loc[[k in common for k in keys_twin]].reset_index(drop=True))
+        ref = SpectraFrame(ref.loc[[k in common for k in keys_ref]].drop(columns="_pkey").reset_index(drop=True))
+        twin = SpectraFrame(twin.loc[[k in common for k in keys_twin]].drop(columns="_pkey").reset_index(drop=True))
 
         ref = ref.trim(boundaries=self.boundaries, source=source, target="spe_processed")
         twin = twin.trim(boundaries=self.boundaries, source=source, target="spe_processed")
@@ -595,6 +635,7 @@ class QhiTwinningComponent(TwinningComponent):
         df = pd.DataFrame(
             {
                 "laser_power_percent": ref["laser_power_percent"].values,
+                "laser_power_percent_twinned": twin["laser_power_percent"].values,
                 "A_ref": ref["area"].values,
                 "A_twinned_harmonized": twin["area_harmonized"].values,
             }

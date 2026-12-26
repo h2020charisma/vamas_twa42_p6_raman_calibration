@@ -1,8 +1,10 @@
 # CWA 18134 twinning protocol pipeline (see docs/cwa18134_summary.md).
-# Uses the load, x- and y-calibration tasks of pipeline.yaml, run only for
-# twinning_keys. Ploomber numbers grid products by their position in the key list,
-# so they are usually rebuilt here rather than taken from a pipeline.yaml run.
+# Uses the load, x- and y-calibration tasks of pipeline.yaml. Ploomber numbers grid
+# products by their position in the key list: with the same dataset_key and
+# calibration_key as in env.yaml the products of pipeline.yaml are used here too.
 # Run (from src/): uv run ploomber build -e pipeline.twinning.yaml
+# or, if the calibration is done already, only the twinning (the same for twinning_x):
+#   uv run ploomber build -e pipeline.twinning.yaml --partially twinning_xy --skip-upstream
 meta:
     extract_upstream: False
 
@@ -19,7 +21,7 @@ tasks:
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"
     grid:
-      key: "{{twinning_keys}}"
+      key: "{{dataset_key}}"
 
 
   - source: spectraframe_calibrate.py
@@ -42,7 +44,7 @@ tasks:
       interpolator: "{{interpolator}}"
       test_offset: 0
     grid:
-      key: "{{twinning_keys}}"
+      key: "{{calibration_key}}"
 
 
   # identical to pipeline.yaml except for the grid
@@ -58,7 +60,7 @@ tasks:
       pst_tag: "{{pst_tag}}"
       apap_tag: "{{apap_tag}}"
     grid:
-      key: "{{twinning_keys}}"
+      key: "{{calibration_key}}"
 
 
   # CWA 18134: per (twinned key, laser_wl, optical path) vs the configured
@@ -86,6 +88,8 @@ tasks:
       sample_tags: "{{twinning_samples}}"
       boundaries: "{{twinning_boundaries}}"
       min_powers: "{{twinning_min_powers}}"
+      reference_optical_paths: "{{twinning_reference_optical_paths}}"
+      power_pairing: "{{twinning_power_pairing}}"
       power_tolerance: "{{twinning_power_tolerance}}"
       validation_powers: "{{twinning_validation_powers}}"
     nbconvert_export_kwargs:

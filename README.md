@@ -161,10 +161,14 @@ The twinning pipeline runs in two modes and writes both, so they can be compared
 Copy `src/env.twinning.example.yaml` to `src/env.twinning.yaml` (Ploomber picks it up by name, your `env.yaml` is not used) and set the paths and participants:
 
 ```yaml
-twinning_reference_key: "P6_0801"    # single configured reference participant
+twinning_reference_key: "P6_0601"    # one reference for all: well calibrated, reproducible TiPS spectra
+twinning_reference_optical_paths: []  # optical paths of the reference, empty for all
+twinning_power_pairing: "order"      # lowest power with lowest ...; "percent": only equal %
 twinning_keys:                       # participants to twin (MUST include the reference)
-  - "P6_0801"
+  - "P6_0701"
   - "P6_0601"
+dataset_key: [...]                   # as in env.yaml, to reuse its calibration
+calibration_key: [...]
 tips_sample_tag: "TiPS_Ti"
 twinning_samples: ["TiPS_PS", "PST", "S0N"]   # other samples to harmonize
 ```
@@ -172,6 +176,8 @@ twinning_samples: ["TiPS_PS", "PST", "S0N"]   # other samples to harmonize
 ```sh
 cd src
 uv run ploomber build -e pipeline.twinning.yaml
+# calibration already done by pipeline.yaml: only the twinning, mode xy or x
+uv run ploomber build -e pipeline.twinning.yaml --partially twinning_xy --skip-upstream
 ```
 
 Outputs land under `config_output/twinning/xy/` and `config_output/twinning/x/`: the report, `twinning_results` `.csv`/`.xlsx` (slopes, CF, Q_HI, PASS/FAIL/not_twinable/skipped/error + reasons), the figures and the harmonized spectra (`.h5`).

@@ -3,7 +3,7 @@
 Twins each configured participant (RI_T) against the configured reference (RI_R):
 the TiPS test-sample spectra (>= min_powers distinct laser powers, measured mW
 from a calibrated power meter) are x-calibrated with the spectracal calmodels,
-paired per laser power and passed through QhiTwinningComponent, which yields the
+paired per laser power (power_pairing) and passed through QhiTwinningComponent, which yields the
 Correction Factor CF = S_RIR / S_RIT (Formula 3) plus the Q_HI quality factor
 (Formula 4, PASS > 0.9) and the CWA section 6.5 verification figures. The CF is
 then applied to other samples of the twinned instrument (section 7).
@@ -42,6 +42,8 @@ sample_tags = None
 boundaries = (50, 2000)
 min_powers = 5
 power_tolerance = 0.0
+power_pairing = "order"
+reference_optical_paths = None
 validation_powers = None
 # -
 
@@ -174,6 +176,7 @@ def run_pair(twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin):
         grouping_cols=TWINNING_GROUPING_COLS,
         min_powers=min_powers,
         power_tolerance=power_tolerance,
+        power_pairing=power_pairing,
     )
     cmp.derive_model()
     qhi = cmp.compute_qhi()
@@ -240,6 +243,8 @@ except Exception:
     traceback.print_exc()
     logger.error(f"reference {reference_key}: TiPS preparation failed")
     ref_groups = {}
+if reference_optical_paths:
+    ref_groups = {(wl, op): g for (wl, op), g in ref_groups.items() if op in reference_optical_paths}
 
 for twin_key in [k for k in twinned_keys if k != reference_key]:
     toc_heading(f"RI_T: {twin_key} vs RI_R: {reference_key}", "h2")

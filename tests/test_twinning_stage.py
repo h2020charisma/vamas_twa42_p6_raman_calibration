@@ -150,6 +150,13 @@ def test_nothing_twinable_is_reported_without_failing_the_build(run_stage):
     assert pd.read_hdf(product["h5"], key="twinned_harmonized").empty
 
 
+@pytest.mark.parametrize("paths, verdict", [(["OP1"], "PASS"), (["OP2"], "skipped")])
+def test_reference_optical_path_and_pairing_are_configurable(run_stage, paths, verdict):
+    product = run_stage([5.0, 10.0, 25.0, 50.0, 90.0], reference_optical_paths=paths)
+    (row,) = pd.read_csv(product["results"]).to_dict("records")
+    assert row["verdict"] == verdict, row["reason"]
+
+
 def test_qhi_sheets_identify_the_configuration(run_stage):
     product = run_stage(POWERS, validation_powers=[20.0], min_powers=4)
     for sheet, n_rows in (("qhi_by_power", 4), ("qhi_validation", 1)):
@@ -158,6 +165,14 @@ def test_qhi_sheets_identify_the_configuration(run_stage):
         assert set(df["laser_wl"]) == {532}
         assert set(df["optical_path_ref"]) == set(df["optical_path_twin"]) == {"OP1"}
         assert (df["Q_HI"] > 0.95).all()
+
+
+def test_validation_with_different_powers(run_stage):
+    """CWA §6.5: here 40 % of the reference is compared with 10 % of the twinned instrument."""
+    product = run_stage([5.0, 10.0, 25.0, 50.0, 90.0], validation_powers=[40.0, 10.0], min_powers=4)
+    df = pd.read_excel(product["results_xlsx"], sheet_name="qhi_validation")
+    assert df[["laser_power_percent", "laser_power_percent_twinned"]].values.tolist() == [[40, 10]]
+    assert df["Q_HI"].iloc[0] > 0.95
 
 
 def test_laser_wavelength_type_does_not_prevent_pairing(run_stage):
@@ -254,6 +269,7 @@ def test_example_env_defines_every_pipeline_placeholder():
     assert _placeholders(spec) - set(env) == set()
     assert set(env) - _placeholders(spec) == set(), "example env has unused settings"
     assert env["twinning_reference_key"] in env["twinning_keys"]
+    assert set(env["twinning_keys"]) <= set(env["calibration_key"]) <= set(env["dataset_key"])
 
 
 def test_twinning_task_wiring_matches_the_stage():
@@ -275,6 +291,7 @@ def test_shared_tasks_match_the_main_pipeline():
     for name in ("spectraframe_[[key]]", "spectracal_[[key]]", "spectracaly_[[key]]"):
         assert twin[name]["product"] == main[name]["product"], name
         assert twin[name]["params"] == main[name]["params"], name
+        assert twin[name]["grid"] == main[name]["grid"], name  # the products are numbered by the grid
 
 
 def test_ploomber_finds_the_documented_env_file(tmp_path, monkeypatch):

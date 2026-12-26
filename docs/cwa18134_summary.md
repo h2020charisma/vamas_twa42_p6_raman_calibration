@@ -92,8 +92,8 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
 `src/env.twinning.example.yaml`):
 
 - The pipeline runs the standard `spectraframe_load.py`,
-  `spectraframe_calibrate.py` and `spectraframe_ycalibrate.py` tasks over the
-  `twinning_keys` list, then one `twinning` task per mode (`src/twinning.py`, helpers in
+  `spectraframe_calibrate.py` and `spectraframe_ycalibrate.py` tasks (or uses their
+  products from `pipeline.yaml`), then one `twinning` task per mode (`src/twinning.py`, helpers in
   `src/twinning_utils.py`) wraps ramanchada2's `TwinningComponent` via a
   `QhiTwinningComponent` subclass.
 - Per configured reference participant (`twinning_reference_key`) ×
@@ -130,5 +130,12 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   `laser_power_mW` (§5/§6.2) can be twinned; everything else is reported as
   `not_twinable`/`skipped` with a reason instead of failing the DAG.
   Optional §6.5 validation at `twinning_validation_powers` (2 extra powers).
-- Laser powers are paired by equal `laser_power_percent`, so participants who
-  chose different percentages cannot be twinned with each other.
+- One reference for all: `twinning_reference_key`, optionally limited to
+  `twinning_reference_optical_paths`. Choose it by the peak error after calibration, and
+  check that the TiO₂ bands are reproducible between replicates and linear with laser
+  power: where single points hit TiO₂ agglomerates, the TiO₂ to epoxy band ratio differs
+  between instruments and no single CF can harmonize the spectra.
+- The two instruments may use different laser powers (§6.2). `twinning_power_pairing:
+  "order"` pairs the lowest with the lowest ... the highest with the highest measured mW;
+  if one instrument has more powers, evenly spread ones are used. `"percent"` pairs only
+  equal `laser_power_percent`. Missing percentages are calculated from the mW.

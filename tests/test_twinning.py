@@ -40,6 +40,7 @@ from twinning_utils import (  # noqa: E402
     TWINNING_GROUPING_COLS,
     NotEnoughPowers,
     QhiTwinningComponent,
+    build_twin_spectra_frame,
     select_tips_rows,
 )
 
@@ -94,7 +95,7 @@ def make_frame(key, slope, powers, mW_values=None, mW_missing=False, flat=False,
     return SpectraFrame.from_dataframe(df, column_mapping={})
 
 
-def run_pair(ref_kwargs, twin_kwargs, power_tolerance=0.0):
+def run_pair(ref_kwargs, twin_kwargs, power_tolerance=0.0, power_pairing="order"):
     """Construct QhiTwinningComponent and derive_model — the contract point."""
     cmp = QhiTwinningComponent(
         twinned=make_frame("TWN", **twin_kwargs),
@@ -104,6 +105,7 @@ def run_pair(ref_kwargs, twin_kwargs, power_tolerance=0.0):
         grouping_cols=TWINNING_GROUPING_COLS,
         min_powers=5,
         power_tolerance=power_tolerance,
+        power_pairing=power_pairing,
     )
     cmp.derive_model()
     return cmp
@@ -162,9 +164,9 @@ def test_happy_path():
 
 
 def _expect_not_twinable(label, ref_kwargs, twin_kwargs, reason_contains=None,
-                         power_tolerance=0.0):
+                         power_tolerance=0.0, power_pairing="order"):
     try:
-        run_pair(ref_kwargs, twin_kwargs, power_tolerance=power_tolerance)
+        run_pair(ref_kwargs, twin_kwargs, power_tolerance=power_tolerance, power_pairing=power_pairing)
     except NotEnoughPowers as e:
         msg = str(e)
         if reason_contains and reason_contains.lower() not in msg.lower():
@@ -215,11 +217,12 @@ def test_power_tolerance_pairing():
     mWs = [40.0, 80.0, 120.0, 160.0, 200.0]
     ref = dict(slope=1.0, powers=tol_powers, mW_values=mWs)
     twin = dict(slope=1.0 / TARGET_CF, powers=POWERS, mW_values=mWs)
-    cmp = run_pair(ref, twin, power_tolerance=1.0)
+    cmp = run_pair(ref, twin, power_tolerance=1.0, power_pairing="percent")
     _assert_cf_and_qhi(cmp)
     # control: without tolerance the same pair must not twin
     _expect_not_twinable(
-        "tolerance actually required", ref, twin, power_tolerance=0.0
+        "tolerance actually required", ref, twin, power_tolerance=0.0,
+        power_pairing="percent"
     )
 
 
@@ -270,10 +273,35 @@ def test_unpaired_powers_are_reported():
     cmp = run_pair(
         dict(slope=1.0, powers=[10.0] + POWERS),
         dict(slope=1.0, powers=POWERS + [110.0]),
+        power_pairing="percent",
     )
     assert cmp.unpaired_ref_powers == [10.0]
     assert cmp.unpaired_twin_powers == [110.0]
     assert cmp.paired_powers == POWERS
+
+
+@pytest.mark.parametrize("twin_powers, pairs, unpaired", [
+    ([1.0, 2.5, 5.0, 10.0, 25.0], ["20/1", "40/2.5", "60/5", "80/10", "100/25"], []),
+    ([5.0, 10.0, 20.0, 40.0, 60.0, 80.0, 100.0],
+     ["20/5", "40/20", "60/40", "80/60", "100/100"], [10.0, 80.0]),
+])
+def test_different_powers_are_paired_by_order(twin_powers, pairs, unpaired):
+    """CWA §6.2: laser powers can be different in each instrument, Formula 1 normalizes."""
+    twin = make_frame("TWN", slope=1.0 / TARGET_CF, powers=twin_powers)
+    ref = make_frame("REF", slope=1.0, powers=POWERS)
+    cmp = QhiTwinningComponent(twin, ref)
+    cmp.derive_model()
+    _assert_cf_and_qhi(cmp)
+    assert (cmp.paired_powers, cmp.unpaired_ref_powers, cmp.unpaired_twin_powers) == (pairs, [], unpaired)
+    with pytest.raises(NotEnoughPowers):
+        QhiTwinningComponent(make_frame("TWN", slope=1.0, powers=POWERS[:4]), ref)
+
+
+def test_missing_percentages_are_calculated_from_the_measured_power():
+    rows = pd.DataFrame(make_frame("TWN", slope=1.0, powers=POWERS)).rename(
+        columns={"time_ms": "integration_time_ms"}).assign(laser_power_percent=np.nan)
+    frame, reason = build_twin_spectra_frame(rows, "TWN")
+    assert reason == "" and sorted(frame["laser_power_percent"].unique()) == POWERS
 
 
 def test_select_tips_rows_keeps_only_background_subtracted():
@@ -313,7 +341,7 @@ def test_real_instruments_give_reciprocal_correction_factors():
     forward, backward = QhiTwinningComponent(b, a), QhiTwinningComponent(a, b)
     forward.derive_model()
     backward.derive_model()
-    assert forward.paired_powers == POWERS
+    assert forward.paired_powers == ["20/20", "40/40", "60/60", "80/80", "100/100"]
     assert forward.correction_factor * backward.correction_factor == pytest.approx(1, abs=0.01)
     assert min(forward._r2(forward.reference), forward._r2(forward.twinned)) > 0.95
     forward.compute_qhi()

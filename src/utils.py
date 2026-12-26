@@ -148,7 +148,13 @@ def get_config_excludecols(_config, key):
         ])
 
 def get_config_findkw(_config, key, tag="si"):
-    return _config.get("templates", {}).get(key, {}).get("find_kw", {}).get(tag, {"wlen": 200, "width": 1})
+    """Peak finding options of a participant; wlen and width are in data points.
+
+    Lines closer than about wlen are fitted together, and if such a fit does not
+    converge all of them are lost. Neon has many lines, so its default is smaller.
+    """
+    default = {"wlen": 50 if tag == "ne" else 200, "width": 1}
+    return _config.get("templates", {}).get(key, {}).get("find_kw", {}).get(tag, default)
 
 def get_config_fitkw(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("fit_kw", {}).get(tag, {'profile': 'Gaussian', 'vary_baseline': False})

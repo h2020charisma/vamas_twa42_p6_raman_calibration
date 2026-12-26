@@ -69,3 +69,10 @@ def test_660_is_calibrated_and_an_unsupported_wavelength_is_skipped(tmp_path):
     calmodel = utils.load_calibration_model(660, "OP2", product["calmodels"])
     calibrated = calmodel.apply_calibration_x(silicon, spe_units="cm-1")
     assert calibrated.x[np.argmax(calibrated.y)] == pytest.approx(520.45, abs=2)  # 2 cm-1 grid
+
+
+def test_neon_has_a_smaller_default_window_and_the_config_overrides_it():
+    config = {"templates": {"SET": {"find_kw": {"ne": {"wlen": 10, "width": 2}}}}}
+    assert utils.get_config_findkw(config, "OTHER", "ne") == {"wlen": 50, "width": 1}
+    assert utils.get_config_findkw(config, "OTHER", "si") == {"wlen": 200, "width": 1}
+    assert utils.get_config_findkw(config, "SET", "ne") == {"wlen": 10, "width": 2}

@@ -70,7 +70,8 @@ for key in dataset_key:
                 df, laser_wl, optical_path, certs, calmodels, ycalmodels,
                 None if resolution is None or resolution.empty else resolution.iloc[0],
                 select(matched, optical_path, laser_wl), status_utils.units_of(_config, key), float(max_error),
-                get_skip_reason(_config, key))
+                get_skip_reason(_config, key),
+                _config["templates"][key].get("relative_laser_power", False))
             rows.append({"key": key, **row})
         except Exception:
             logger.error(f"{key} {laser_wl} {optical_path}")

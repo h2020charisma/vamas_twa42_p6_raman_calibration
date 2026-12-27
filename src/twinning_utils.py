@@ -52,6 +52,9 @@ TWINNING_GROUPING_COLS = [
     "optical_path",
 ]
 
+# column: the laser power is in % instead of mW ("relative_laser_power" in the configuration)
+RELATIVE_POWER = "laser_power_relative"
+
 CWA_MIN_POWERS = 5  # CWA 18134 section 6.2; fewer are possible with min_powers, and noted
 
 # prepare_key_groups group statuses
@@ -237,6 +240,12 @@ def build_twin_spectra_frame(rows, key, cfg=None):
         if col not in df.columns:
             df[col] = np.nan
         df[col] = df[col].map(parse_numeric_value)
+    # Without any measured mW: Q_HI does not depend on the unit of the power, but the CF does,
+    # see RELATIVE_POWER in the notes of the results
+    relative = (cfg or {}).get("templates", {}).get(key, {}).get("relative_laser_power", False)
+    df[RELATIVE_POWER] = bool(relative and df["laser_power_mW"].isna().all())
+    if df[RELATIVE_POWER].any():
+        df["laser_power_mW"] = df["laser_power_percent"]
     if df["laser_power_percent"].isna().all():
         # the measured mW is what CWA 18134 needs; the percentage only names the power level
         logger.info(f"{key}: no laser power in %, calculated from the highest measured mW")
@@ -561,14 +570,23 @@ class QhiTwinningComponent(TwinningComponent):
         """Parent fit, started from maxima that stand out from the noise.
 
         The fit fails for very small intensities (counts divided by the exposure time), so
-        it is done on the spectrum scaled to 1.
+        it is done on the spectrum scaled to 1. If it fails, it is repeated in slightly narrower
+        ranges (the Voigt fit can abort for a very good spectrum) and then with a lower
+        prominence (weak bands).
         """
         scale = float(np.max(np.abs(spe.y)))
         if not scale > 0:
             return None, None, None
-        intensity, position, fit = super().calc_peak_intensity(
-            spe * (1 / scale), boundaries=boundaries, prominence_coeff=prominence_coeff, **kwargs)
-        return None if intensity is None else intensity * scale, position, fit
+        if boundaries is None:
+            boundaries = (self.reference_band_nm - 50, self.reference_band_nm + 50)
+        low, high = boundaries
+        for margin, coeff in ((0, prominence_coeff), (5, prominence_coeff), (10, prominence_coeff),
+                              (0, prominence_coeff / 2)):
+            intensity, position, fit = super().calc_peak_intensity(
+                spe * (1 / scale), boundaries=(low + margin, high - margin), prominence_coeff=coeff, **kwargs)
+            if intensity is not None:
+                return intensity * scale, position, fit
+        return None, None, None
 
     def laser_power_regression(self, df, boundaries=None, no_fit=False, source="spectrum"):
         """Intensity vs normalized laser power, without the failed peak fits.

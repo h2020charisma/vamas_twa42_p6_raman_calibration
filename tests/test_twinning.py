@@ -325,6 +325,35 @@ def test_very_small_intensities_are_fitted():
     assert cmp.correction_factor == pytest.approx(1e7, rel=0.03)
 
 
+@pytest.mark.parametrize("failures", [0, 2, 3, 9])
+def test_failed_peak_fit_is_repeated(monkeypatch, failures):
+    """In narrower ranges, at last with half the prominence; None if there is no band."""
+    calls = []
+
+    def fit(self, spe, boundaries=None, prominence_coeff=None, **kwargs):
+        calls.append((boundaries, prominence_coeff))
+        return (None, None, None) if len(calls) <= failures else (1., 638., "fit")
+
+    monkeypatch.setattr(QhiTwinningComponent.__mro__[1], "calc_peak_intensity", fit)
+    component = object.__new__(QhiTwinningComponent)
+    component.reference_band_nm = 638
+    intensity, _, _ = component.calc_peak_intensity(Spectrum(x=X, y=np.full_like(X, 4.)))
+    assert intensity == (4. if failures < 4 else None)
+    assert calls[:4] == [((588, 688), 10), ((593, 683), 10), ((598, 678), 10), ((588, 688), 5)][:len(calls)]
+    assert len(calls) == min(failures, 3) + 1
+
+
+def test_relative_laser_power_is_an_option():
+    """Without mW the spectra are used only if the participant is configured for it."""
+    rows = pd.DataFrame({"sample": "TiPS_Ti", "spectrum": [Spectrum(x=X, y=X * p) for p in POWERS],
+                         "background": "BACKGROUND_SUBTRACTED", "laser_power_percent": POWERS, "laser_power_mW": np.nan,
+                         "integration_time_ms": TIME_MS, "laser_wl": 785, "optical_path": "OP1"})
+    assert build_twin_spectra_frame(rows, "KEY", {})[0] is None
+    frame, _ = build_twin_spectra_frame(rows, "KEY", {"templates": {"KEY": {"relative_laser_power": True}}})
+    assert frame["laser_power_mW"].tolist() == POWERS
+    assert frame["laser_power_relative"].all()
+
+
 def test_averaged_replicates_replace_the_single_spectra():
     """Averaged by spectraframe_load.py; a level without replicates keeps its spectrum."""
     rows = pd.DataFrame(

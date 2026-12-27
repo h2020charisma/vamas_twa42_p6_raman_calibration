@@ -23,7 +23,7 @@ import pandas as pd
 from IPython.display import Image, display
 from ramanchada2.protocols.spectraframe import SpectraFrame
 
-from twinning_utils import (CWA_MIN_POWERS, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
+from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
                             TWINNING_GROUPING_COLS, prepare_key_groups)
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
@@ -174,6 +174,8 @@ def deviations(n_powers, **frames):
     if n_powers < CWA_MIN_POWERS:
         notes.append(f"only {n_powers} laser powers, CWA 18134 requires {CWA_MIN_POWERS}")
     for name, frame in frames.items():
+        if RELATIVE_POWER in frame and frame[RELATIVE_POWER].any():
+            notes.append(f"{name}: laser power in % instead of mW, the CF is in arbitrary units")
         raw = frame.loc[frame["background"] != SUBTRACTED, "laser_power_percent"].nunique()
         if raw:
             total = frame["laser_power_percent"].nunique()

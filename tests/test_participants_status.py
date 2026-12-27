@@ -161,6 +161,12 @@ def test_measured_power_is_enough_for_twinning():
     assert status_utils.twinning_needs(df, df, "good", "good", [LED]) == (status_utils.READY, [])
 
 
+def test_relative_power_for_twinning():
+    df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=None) for p in (5, 10, 20, 50, 100)])
+    state, needs = status_utils.twinning_needs(df, df, "good", "good", [LED], relative_power=True)
+    assert state == status_utils.USABLE and needs == ["laser power in mW of TiPS TiO2"]
+
+
 def test_too_few_powers_and_dark_spectra_for_twinning():
     df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2) for p in (0, 5, 10, 20, 50)])
     assert status_utils.twinning_needs(df, df, "good", "good", [LED]) == (

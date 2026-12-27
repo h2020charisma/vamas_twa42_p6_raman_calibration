@@ -194,7 +194,7 @@ def _lost_files(raw, samples, all_lost):
     return found
 
 
-def twinning_needs(measured, subtracted, x_state, y_state, certificates):
+def twinning_needs(measured, subtracted, x_state, y_state, certificates, relative_power=False):
     """State and missing data for twinning, CWA 18134: TiPS TiO2 at 5 or more known laser powers.
 
     twinning.py uses the spectra as measured if there is no background, and MIN_USABLE_POWERS
@@ -203,6 +203,7 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates):
     Args:
         measured: rows of the optical path as measured, without the background spectra
         subtracted: rows with subtracted background
+        relative_power: % is used if no mW is known ("relative_laser_power" in the configuration)
     """
     tips, usable = of_sample(measured, "TiPS_Ti"), of_sample(subtracted, "TiPS_Ti")
     needs = []
@@ -238,13 +239,15 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates):
             needs.append(f"{name} of " + ("TiPS TiO2" if bad.all() else f"{bad.sum()} of the {len(bad)} TiPS TiO2 spectra"))
     if not needs:
         return READY, needs
+    if relative_power and power.isna().all():
+        power = percent
     enough = level[power.notna() & time.notna() & ~overexposed].nunique() >= MIN_USABLE_POWERS
     return (USABLE if calibrated and enough and not same_percent else NOT_READY), needs
 
 
 def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None, ycalmodels=None,
                         resolution=None, neon=None, units=lambda sample: "cm-1", max_error=1.0,
-                        skipped=None):
+                        skipped=None, relative_power=False):
     """One row of the status table.
 
     needed_calibration and needed_twinning list what to ask the participant for. Only the
@@ -259,6 +262,7 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
         units: function giving the x axis units of a sample
         max_error: mean sample peak error in cm-1 that is still good
         skipped: reason of the skip flag, or None
+        relative_power: see twinning_needs
     """
     all_subtracted = df[df["background"] == "BACKGROUND_SUBTRACTED"]
     rows = df[(df["laser_wl"] == laser_wl) & (df["optical_path"] == optical_path)]
@@ -420,7 +424,7 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
         overall = NOT_CALIBRATED
     else:
         overall = REMARKS if bad or needed else GOOD
-    twinning, needed_twinning = twinning_needs(measured, subtracted, x_state, y_state, certificates)
+    twinning, needed_twinning = twinning_needs(measured, subtracted, x_state, y_state, certificates, relative_power)
     needed_twinning += _lost_files(raw, ["TiPS_PS", "TiPS_Ti"], lost)
     return {
         "optical_path": optical_path, "laser_wl": int(laser_wl), "provider": first["provider"],

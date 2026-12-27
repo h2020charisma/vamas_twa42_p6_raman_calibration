@@ -120,6 +120,8 @@ tasks:
       calcite_tag: "{{calcite_tag}}"     
       match_mode: "{{match_mode}}"
       interpolator: "{{interpolator}}"      
+      # False: positions of the maxima, minutes instead of hours
+      fit_peaks: "{{fit_ne_peaks}}"
     nbconvert_export_kwargs:
         # optionally hide the code from the report
         exclude_input: True            

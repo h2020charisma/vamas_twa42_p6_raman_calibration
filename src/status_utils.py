@@ -10,7 +10,7 @@ from ramanchada2.spectrum import Spectrum
 
 from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 from utils import (calibrate_sample, find_intensity_standards, get_config_units,
-                   load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample)
+                   load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample, MERGED)
 
 # cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL)
 REFERENCES = {
@@ -95,7 +95,9 @@ def signal_to_noise(spe, peak=None, window=12):
 
 def of_sample(df, sample):
     """Rows of a sample; participants add suffixes (APAP_tablet) and change the case (TIPS_Ti)."""
-    return df[df["sample"].astype(str).str.lower().str.startswith(sample.lower())]
+    rows = df[df["sample"].astype(str).str.lower().str.startswith(sample.lower())]
+    # the spectrum merged from repeats, the one that is used, comes first
+    return rows.iloc[np.argsort((rows["overexposed"] != MERGED).values, kind="stable")]
 
 
 def peak_errors(subtracted, calmodel, units=lambda sample: "cm-1"):

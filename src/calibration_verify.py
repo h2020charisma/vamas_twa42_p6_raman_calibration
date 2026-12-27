@@ -12,7 +12,7 @@ import traceback
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible,
     get_config_units, init_logging,
-    load_calmodel_file, load_ycalibration_models, trim_sample, calibrate_sample
+    load_calmodel_file, load_ycalibration_models, trim_sample, calibrate_sample, average_spe
     )
 from pathlib import Path
 
@@ -30,6 +30,7 @@ calcite_tag = None
 mode = None
 match_mode = None
 interpolator = None
+fit_peaks = None
 # -
 
 logger = init_logging(Path(product["nb"]).parent , f"calibration_verify_{mode}.log")
@@ -76,24 +77,6 @@ def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units
                 fitres = None
                 logger.error(err)
             plot_si_peak(spe_sil, sil_calibrated, fitres=fitres, ax=ax2)
-
-
-def average_spe(df, tag):
-    spe_sum = None
-    spes = df.loc[df["sample"] == tag]["spectrum"].values
-    if len(spes) == 0:
-        return None
-    elif len(spes == 1):
-        return spes[0]
-    for spe in spes:
-        if spe_sum is None:
-            spe_sum = spe
-        else:
-            spe_resampled = spe.resample_spline_filter(
-                    x_range=(min(spe_sum.x), max(spe_sum.x)),
-                    xnew_bins=len(spe_sum.x), spline="akima")
-            spe_sum = spe_sum + spe_resampled
-    return spe_sum/len(spes)
 
 
 def plot_distances(pairwise_distances, identifiers):
@@ -211,7 +194,7 @@ for key in upstream["spectracal_*"].keys():
                         find_kw={}, 
                         fit_peaks_kw={}, 
                         profile=get_profile(tag), 
-                        should_fit=True,
+                        should_fit=fit_peaks is not False,
                         match_method = match_mode,
                         stages=_stages,
                         auto_reduce_degree = True

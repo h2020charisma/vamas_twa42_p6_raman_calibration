@@ -48,6 +48,59 @@ def test_standard_is_reused_only_for_the_same_laser_and_grating(change, found):
     assert bool(utils.find_intensity_standards(df, 532, "OP1", [LED])) == found
 
 
+def _repeats(*items, sample="PST"):
+    """Rows of (exposure time, power, y values, overexposed)."""
+    return pd.DataFrame([_row(sample, "OP1", spectrum=Spectrum(x=X, y=y), integration_time_ms=t, laser_power_mW=p,
+                              overexposed=over) for t, p, y, over in items])
+
+
+PEAK = np.exp(-((X - 1001.4) / 5) ** 2) + .01 * np.exp(-((X - 1602.3) / 5) ** 2)
+
+
+@pytest.mark.parametrize("time", [100, np.nan])
+def test_repeats_with_the_same_exposure_are_averaged(time):
+    merged = utils.merge_repeats(_repeats(*[(time, 1, v * PEAK, "NO") for v in (1., 2., 6.)]))
+    assert np.allclose(merged.y, 3 * PEAK)
+
+
+@pytest.mark.parametrize("over", ["YES", "NO"])
+def test_exposures_are_merged_in_counts_of_the_longest(over):
+    counts = 1000 * PEAK
+    long = np.minimum(10 * counts, 5000) if over == "YES" else 10 * counts
+    merged = utils.merge_repeats(_repeats((100, 1, counts + 40, "NO"), (100, 1, counts + 60, "NO"), (1000, 1, long + 400, over)))
+    assert np.allclose(merged.y, 10 * counts + 400, atol=1)
+
+
+def test_unsaturated_long_exposure_is_not_mixed_with_a_noisy_short_one():
+    short = PEAK + np.random.default_rng(0).normal(0, .5, len(X))
+    merged = utils.merge_repeats(_repeats((10, 1, short, "NO"), (1000, 1, 100 * PEAK, "NO")))
+    assert np.allclose(merged.y, 100 * PEAK, atol=1e-3)
+
+
+def test_spectra_with_different_laser_power_are_kept_apart():
+    df = _repeats(*[(100, p, PEAK, "NO") for p in ("1.0", 2.0, 1.1, np.nan, np.nan)])
+    assert utils.same_power(df).tolist() == [0, 1, 0, 2, 2]
+
+
+def test_average_spe_uses_the_merged_spectrum_or_all():
+    df = _repeats(*[(100, 1, v * PEAK, "NO") for v in (1., 2., 6.)])
+    assert np.allclose(utils.average_spe(df, "PST").y, 3 * PEAK)
+    merged = _repeats((100, 1, 5 * PEAK, utils.MERGED))
+    assert np.allclose(utils.average_spe(pd.concat([df, merged]), "PST").y, 5 * PEAK)
+    assert utils.average_spe(df, "CAL") is None
+
+
+def test_average_of_spectra_with_different_axes():
+    mean = utils.mean_spectrum([Spectrum(x=x, y=np.exp(-((x - 1001.4) / 5) ** 2)) for x in (X, X[:-7] * 1.001 + 3)])
+    assert mean.x[np.argmax(mean.y)] == pytest.approx(1001.4, abs=2)
+    assert np.all(np.isfinite(mean.y))
+
+
+def test_merged_standard_is_used():
+    df = _repeats((100, 1, PEAK, "NO"), (100, 1, PEAK, "NO"), (100, 1, 7 * PEAK, utils.MERGED), sample=LED)
+    assert np.allclose(utils.find_intensity_standards(df, 532, "OP1", [LED])[LED]["spectrum"].y, 7 * PEAK)
+
+
 def test_standard_is_not_reused_if_the_grating_is_unknown():
     df = pd.DataFrame([_row("PST", "OP1", grating="?"), _row(LED, "OP2", grating="?")])
     assert utils.find_intensity_standards(df, 532, "OP1", [LED]) == {}

@@ -11,7 +11,7 @@ import pickle
 import warnings
 from utils import (
     toc_heading, get_config_units, init_logging, find_intensity_standards, get_skip_reason,
-    get_intensity_standard, calibrate_sample, trim_sample, INTENSITY_STANDARDS_FILE
+    get_intensity_standard, calibrate_sample, trim_sample, average_spe, INTENSITY_STANDARDS_FILE
     )
 from status_utils import compare_intensity_standards, intensity_factor
 from IPython.display import display
@@ -75,7 +75,7 @@ def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
         for i, (cert, ycal) in enumerate(ycalmodels.items()):
             try:
                 _, spe_x, spe_xy = calibrate_sample(
-                    trim_sample(rows["spectrum"].iloc[0], tag, (100, 3500)), xcalmodel, ycal)
+                    trim_sample(average_spe(rows, tag), tag, (100, 3500)), xcalmodel, ycal)
             except Exception:
                 traceback.print_exc()
                 continue
@@ -187,7 +187,7 @@ def main(df, calmodel_path, config):
                 if matching_row.empty:
                     continue
                 axes[index+1].set_title(tag)                
-                spe_to_correct = matching_row["spectrum"].iloc[0]
+                spe_to_correct = average_spe(matching_row, tag)
                 spe_to_correct = spe_to_correct.trim_axes(method="x-axis", boundaries=certs[cert].raman_shift)
                 spe_to_correct.plot(ax=axes[index+1], label='original')
                 spe_to_correct = spe_to_correct.subtract_baseline_rc1_snip(niter=40)

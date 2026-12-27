@@ -1,3 +1,4 @@
+import difflib
 import pandas as pd
 import glob
 import inspect
@@ -5,7 +6,7 @@ import os.path
 import json
 import pickle
 from ramanchada2.io.experimental.rc1_parser.txt_format_readers import readTXT
-from ramanchada2.spectrum import Spectrum
+from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 import matplotlib.pyplot as plt 
 import numpy as np
 from sklearn.cluster import SpectralBiclustering
@@ -123,6 +124,54 @@ def read_template(_path_excel, path_spectra="", subfolders={}, cleanup=False):
     df_merged["investigation"] = investigation
 
     return metadata_cleanup(df_merged) if cleanup else df_merged
+
+
+def check_files(df, folder, skip_files=()):
+    """Compare the file names of the template with the files in the data folder.
+
+    Args:
+        df: rows of the template (read_template)
+        folder: data folder of the participant
+        skip_files: names of files that are left out on purpose
+
+    Returns:
+        (problems, unlisted): rows of the template with a file that is not found (and the most
+        similar name that is not in the template), that is in several rows, or that has another
+        optical path in its name; and the files of the same types that are not in the template.
+    """
+    def normal(path):
+        return os.path.normcase(os.path.normpath(str(path)))
+
+    listed = df["file_name"].map(normal)
+    types = {os.path.splitext(f)[1] for f in listed} - {""}
+    unlisted = sorted(
+        os.path.join(root, name) for root, _, names in os.walk(folder) for name in names
+        if os.path.splitext(name)[1].lower() in types and name not in skip_files
+        and normal(os.path.join(root, name)) not in set(listed))
+    by_name = {}
+    for path in unlisted:
+        by_name.setdefault(os.path.basename(path).lower(), path)
+
+    problems = []
+    for (_, row), path in zip(df.iterrows(), listed):
+        name = os.path.basename(str(row["file_name"]))
+        found, similar = [], ""
+        if not os.path.isfile(row["file_name"]):
+            found.append("not found")
+            match = difflib.get_close_matches(name.lower(), by_name, 1, .8)
+            similar = os.path.relpath(by_name[match[0]], folder) if match else ""
+        if name != "?" and (listed == path).sum() > 1:
+            found.append(f"in {(listed == path).sum()} rows")
+        paths = set(re.findall(r"(?<![A-Z])OP\d+", name.upper()))
+        if paths and str(row["optical_path"]).upper() not in paths:
+            found.append(f"{', '.join(sorted(paths))} in the name")
+        if found:
+            problems.append({
+                "sample": row["sample"], "measurement": row["measurement"], "optical_path": row["optical_path"],
+                "background": row["background"], "file_name": os.path.relpath(row["file_name"], folder),
+                "problem": "; ".join(found), "similar_file": similar})
+    columns = ["sample", "measurement", "optical_path", "background", "file_name", "problem", "similar_file"]
+    return pd.DataFrame(problems, columns=columns), [os.path.relpath(path, folder) for path in unlisted]
 
 
 def metadata_cleanup(df_merged):
@@ -553,6 +602,98 @@ def load_calibration_model(laser_wl, optical_path, calmodel_path):
 
 # written by spectraframe_ycalibrate.py next to the models
 INTENSITY_STANDARDS_FILE = "intensity_standards.csv"
+# value of "overexposed" of the spectra made from repeats by spectraframe_load.py
+MERGED = "HDR_MERGE"
+
+
+def numeric_column(rows, name):
+    """Column of the template as numbers, NaN if it is missing or not a number."""
+    if name not in rows:
+        return pd.Series(np.nan, index=rows.index)
+    return rows[name].map(parse_numeric_value).astype(float)
+
+
+def on_common_axis(spectra):
+    """The spectra, resampled to a common grid if their axes differ."""
+    spectra = list(spectra)
+    x = spectra[0].x
+    if all(len(spe.x) == len(x) and np.allclose(spe.x, x) for spe in spectra):
+        return [Spectrum(x=x.copy(), y=spe.y.copy()) for spe in spectra]
+    x_range = (max(min(spe.x) for spe in spectra), min(max(spe.x) for spe in spectra))
+    return [spe.resample_spline_filter(x_range=x_range, xnew_bins=len(x), spline="akima") for spe in spectra]
+
+
+def mean_spectrum(spectra):
+    spectra = on_common_axis(spectra)
+    return Spectrum(x=spectra[0].x, y=np.mean([spe.y for spe in spectra], axis=0))
+
+
+def merge_repeats(rows, saturated=None):
+    """One spectrum from repeated measurements of a sample.
+
+    Spectra with the same exposure time (or without one) are averaged. Averages with different
+    exposure times are merged (HDR): the longest exposure, and the shorter ones where it is
+    saturated. The result has the counts of the longest exposure.
+
+    Args:
+        rows: DataFrame with spectrum, integration_time_ms and overexposed
+        saturated: the longest exposure is cut at 90 % of its maximum; None: only if it is
+            marked as overexposed
+    """
+    times = numeric_column(rows, "integration_time_ms")
+    if times.notna().any():
+        rows, times = rows[times.notna()], times[times.notna()]
+    if times.nunique() < 2:
+        return mean_spectrum(rows["spectrum"])
+    times = times.sort_values()
+    exposures = times.unique()
+    if saturated is None:
+        flags = rows.loc[times.index[times == exposures[-1]], "overexposed"].astype(str).str.upper()
+        saturated = flags.isin(["YES", "TRUE"]).any()
+    means = on_common_axis(mean_spectrum(rows.loc[times.index[times == t], "spectrum"]) for t in exposures)
+    ymax = .9 * max(means[-1].y) if saturated else np.inf
+    # A constant offset does not grow with the exposure time: shift the shorter exposures so
+    # that they agree with the longest one where it is not saturated.
+    x, longest, valid = means[-1].x, means[-1].y, means[-1].y <= ymax
+    ratio = [t / exposures[-1] for t in exposures]
+    means = [Spectrum(x=x, y=spe.y + np.median((longest * r - spe.y)[valid])) for spe, r in zip(means, ratio)]
+    hdr = hdr_from_multi_exposure(
+        [Spectrum(x=spe.x, y=spe.y, metadata=dict(integration_time_ms=t, yaxis_max=ymax))
+         for spe, t in zip(means, exposures)],
+        meta_exposure_time="integration_time_ms", meta_ymax="yaxis_max")
+    return Spectrum(x=hdr.x, y=hdr.y * exposures[-1])
+
+
+def same_power(rows, tolerance=.15):
+    """Group number of each row: laser powers (mW) that differ by less than the tolerance."""
+    power = numeric_column(rows, "laser_power_mW")
+    first, groups = [], []
+    for p in power:
+        for i, q in enumerate(first):
+            if (np.isnan(p) and np.isnan(q)) or abs(p - q) <= tolerance * abs(q):
+                groups.append(i)
+                break
+        else:
+            first.append(p)
+            groups.append(len(first) - 1)
+    return pd.Series(groups, index=rows.index)
+
+
+def power_level(rows):
+    """The laser power that identifies a level: %, or mW if there is no %."""
+    percent, mw = numeric_column(rows, "laser_power_percent"), numeric_column(rows, "laser_power_mW")
+    return percent.map("{:g} %".format).where(percent.notna(), mw.map("{:g} mW".format))
+
+
+def average_spe(df, tag):
+    """The spectrum of a sample: merged by spectraframe_load.py if there are repeats, else the mean of all."""
+    rows = df[(df["sample"] == tag) & df["spectrum"].notna()]
+    if rows.empty:
+        return None
+    merged = rows[rows["overexposed"] == MERGED] if "overexposed" in rows else rows[:0]
+    if not merged.empty:
+        return merged["spectrum"].iloc[0]
+    return rows["spectrum"].iloc[0] if len(rows) == 1 else mean_spectrum(rows["spectrum"])
 
 
 def find_intensity_standards(df, laser_wl, optical_path, certificates):
@@ -560,6 +701,7 @@ def find_intensity_standards(df, laser_wl, optical_path, certificates):
 
     A standard measured on the same optical path is preferred. If there is none, the
     standard of another optical path with the same laser wavelength and grating is used.
+    If a standard was measured several times, the merged spectrum of spectraframe_load.py is used.
 
     Returns:
         dict of certificate id and row of df
@@ -572,7 +714,8 @@ def find_intensity_standards(df, laser_wl, optical_path, certificates):
         for cert in certificates:
             match = candidates[candidates["sample"].isin([cert, cert.replace("EL0", "ELO")])]
             if not match.empty:
-                found[cert] = match.iloc[0]
+                found[cert] = match.iloc[0].copy()
+                found[cert]["spectrum"] = average_spe(match, match["sample"].iloc[0])
         return found
 
     own = standards(rows[here])

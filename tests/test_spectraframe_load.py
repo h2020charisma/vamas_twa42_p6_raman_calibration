@@ -45,7 +45,8 @@ def _write_data(folder, units):
         np.savetxt(folder / f"{name}.txt", np.column_stack([X, y]), fmt="%.6f")
         rows.append({"sample": "Neon", "measurement": len(rows), "file_name": str(folder / f"{name}.txt"),
                      "background": background, "overexposed": "NO", "optical_path": "OP1",
-                     "laser_wl": 532, "integration_time_ms": time_ms, "exposure": name.split("_")[0]})
+                     "laser_wl": 532, "integration_time_ms": time_ms, "laser_power_mW": .001 * (len(rows) // 2 + 1),
+                     "exposure": name.split("_")[0]})
 
     for name, time_ms in TIMES.items():
         seconds = time_ms / 1000
@@ -166,6 +167,22 @@ def test_skipped_files_are_not_merged(load_stage):
     df = load_stage("counts", skip_files=["long.txt", "long_bkg.txt"])
     assert [Path(f).name for f in df["file_name"]] == ["short.txt"]
     assert "HDR_MERGE" not in set(df["overexposed"])
+
+
+def test_check_files_finds_mistyped_missing_and_repeated_names(tmp_path):
+    for name in ("PST_1_OP1.txt", "CAL_1_OP1.txt", "S0B_l_OP1.txt", "skipped.txt", "photo.jpg"):
+        (tmp_path / name).write_text("")
+    names = ["PST_1_OP1.txt", "PST_1_OP1.txt", "CAL_1_OP1.txt", "S0B_1_OP1.txt", "TiPS_Ti_40mW.txt"]
+    df = pd.DataFrame({"file_name": [str(tmp_path / n) for n in names], "sample": "s", "measurement": range(5),
+                       "background": "BACKGROUND_ONLY", "optical_path": ["OP1", "OP1", "OP2", "OP1", "OP1"]})
+    problems, unlisted = utils.check_files(df, str(tmp_path), ["skipped.txt"])
+    assert problems["problem"].tolist() == ["in 2 rows", "in 2 rows", "OP1 in the name", "not found", "not found"]
+    assert problems["similar_file"].tolist() == ["", "", "", "S0B_l_OP1.txt", ""]
+    assert unlisted == ["S0B_l_OP1.txt"]
+
+
+def test_merge_can_be_switched_off(load_stage):
+    assert "HDR_MERGE" not in set(load_stage("counts", merge_repeats=False)["overexposed"])
 
 
 @pytest.mark.parametrize("offset", [0., -40.])

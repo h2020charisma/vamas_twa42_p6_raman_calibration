@@ -1,9 +1,9 @@
-from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 from utils import (
     read_template, load_config, is_in_skip, 
     get_config_excludecols, get_config_intensity_units, intensity_to_counts,
     metadata_cleanup, load_spectrum, load_spectrum_df,
-    unicode_unit, get_xunit, trim_axes
+    unicode_unit, get_xunit, trim_axes, numeric_column,
+    check_files, merge_repeats, same_power, power_level, MERGED
 )
 from IPython.display import display, HTML
 import os.path
@@ -46,6 +46,19 @@ _path_excel = os.path.join(config_root, entry["template"])
 df = read_template(_path_excel, path_spectra=os.path.join(config_root, entry["path"]), subfolders=entry.get("subfolders", {}))
 df = metadata_cleanup(df)
 skip_files = entry.get("skip_files", [])
+
+toc_heading("Check of the file names", "h2")
+file_problems, unlisted_files = check_files(df, os.path.join(config_root, entry["path"]), skip_files)
+not_found = file_problems["problem"].str.contains("not found").sum()
+toc_heading(f"{len(df)} rows in the template, {not_found} with a file that is not found, "
+            f"{(file_problems['similar_file'] != '').sum()} of them with a similar name in the folder (mistyped?); "
+            f"{len(file_problems) - not_found} rows to check for another reason; "
+            f"{len(unlisted_files)} files of the same types are not in the template.", "p")
+if len(file_problems):
+    display(HTML(file_problems.to_html(index=False)))
+if unlisted_files:
+    toc_collapsible("Files not in the template", pd.DataFrame({"file": unlisted_files}).to_html(index=False))
+
 if skip_files:
     toc_heading(f"Files not used: {skip_files}", "p")
     df = df[~df["file_name"].map(os.path.basename).isin(skip_files)].reset_index(drop=True)
@@ -190,69 +203,46 @@ if "trim_axes" in entry.get("preprocess", {}) and "spectrum" in df.columns:
 df.to_hdf(product["h5"], key='templates_read', mode='w')
 df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)    
 
-hdr_added = False
-df_ne = df.loc[(df["background"] == "BACKGROUND_SUBTRACTED") & (df["sample"] == "Neon")]
-grouped_df = df_ne.groupby(["laser_wl", "optical_path"], dropna=False)
+toc_heading("Merge of repeated spectra", "h2")
+toc_heading("One spectrum of each sample measured several times (same laser, optical path and laser power): "
+            "the mean of spectra with the same exposure time, and an HDR merge of different exposure times. "
+            "The next steps use it instead of the single spectra. "
+            "Of TiPS only replicates with the same exposure time are averaged, twinning needs the exposures.", "p")
 
-toc_heading("HDR merge", "h2")
-toc_heading("HDR merge on all groups that have integration time - not only Ne","p")
+df_repeats = df.loc[df["background"] == "BACKGROUND_SUBTRACTED"] if entry.get("merge_repeats", True) else df[:0]
+merged_rows = []
+for (laser_wl, optical_path, sample), rows in df_repeats.groupby(["laser_wl", "optical_path", "sample"], dropna=False):
+    rows = rows[rows["spectrum"].map(lambda spe: hasattr(spe, "x"))]
+    if str(sample).lower().startswith("tips"):
+        rows = rows[~rows["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"])]
+        groups = rows.groupby([power_level(rows), same_power(rows), numeric_column(rows, "integration_time_ms")])
+    elif str(sample).upper().startswith(("NEON", "LED", "NIR")):
+        groups = [(None, rows)]  # lamps: the laser is off, its power in the template has no meaning
+    else:
+        groups = rows.groupby(same_power(rows))
+    for _, op_data in groups:
+        if len(op_data) < 2:
+            continue
+        merged = merge_repeats(op_data, saturated=True if sample == "Neon" else None)
+        times = numeric_column(op_data, "integration_time_ms")
+        merged_row = op_data.loc[times.idxmax() if times.notna().any() else op_data.index[0]].copy()
+        merged_row["spectrum"] = merged
+        merged_row["overexposed"] = MERGED
+        power = numeric_column(op_data, "laser_power_mW")
+        if power.notna().any():
+            merged_row["laser_power_mW"] = power.mean()
+        merged_rows.append(merged_row)
 
+        fig, axes = plt.subplots(2, 1, figsize=(15, 6))
+        axes[0].set_title(f"{key} [{laser_wl}nm] {optical_path} {sample}: {len(op_data)} spectra")
+        for time, spe in zip(times, op_data["spectrum"]):
+            spe.plot(ax=axes[0], fmt='--', label=f"{time:g} ms")
+        merged.plot(ax=axes[1], color='red', label='merged')
+        display(fig)
+        plt.close(fig)
 
-for group_keys, op_data in grouped_df:
-    if 'integration_time_ms' not in op_data.columns or op_data['integration_time_ms'].dropna().empty:
-        # Skip this group if integration_time_ms is missing or empty
-        continue
-    if len(op_data) > 1:
-        fig, (axes) = plt.subplots(len(op_data)+2, 1, figsize=(15, 12)) 
-        laser_wl = group_keys[0]
-        optical_path = group_keys[1]
-        axes[0].set_title(f"{key} [{laser_wl}nm] {optical_path}")
-        axes[0].set_yscale("log")
-        max_row = op_data.loc[op_data["integration_time_ms"].idxmax()]
-        yaxis_max = 0.9 * max(max_row["spectrum"].y)
-        spe_ne = []
-        ix = 2
-        spe_ne_len = []
-        min_x = None
-        max_x = None
-        for _, row in op_data.iterrows():
-            integration_time_ms = row["integration_time_ms"]
-            spe = Spectrum(row["spectrum"].x, row["spectrum"].y,
-                        metadata=dict(integration_time_ms=integration_time_ms,
-                                        yaxis_max=yaxis_max))
-            spe.plot(ax=axes[ix], fmt='--', label=f"{integration_time_ms} ms")
-            spe_ne.append(spe)
-            spe_ne_len.append(len(spe.x))
-            min_x = min(spe.x) if min_x is None or min_x > min(spe.x) else min_x
-            max_x = max(spe.x) if max_x is None or max_x < min(spe.x) else max_x
-            #plt.yscale('log')
-            #axes[ix].set_yscale("log")
-            ix = ix+1
-        if min(spe_ne_len) != max(spe_ne_len):
-            # resample - check if this can be improved
-            for i, _spe in enumerate(spe_ne):
-                spe_ne[i] = _spe.resample_spline_filter(
-                    x_range=(min_x, max_x),
-                    xnew_bins=max(spe_ne_len), spline="akima")
-
-        hdr = hdr_from_multi_exposure(spe_ne,
-                                    meta_exposure_time='integration_time_ms',
-                                    meta_ymax='yaxis_max')
-        twax = axes[0].twinx()
-        twax.set_yscale("log")
-        max_row["spectrum"].plot(ax=twax, label=max_row["integration_time_ms"])
-        max_row["spectrum"].plot(ax=axes[1].twinx(), label=max_row["integration_time_ms"])        
-        hdr.plot(ax=axes[0], fmt='--', color='red', label='HDR')
-        hdr.plot(ax=axes[1], fmt='--', color='red', label='HDR')
-
-        hdr_row = max_row.copy()
-        hdr_row["spectrum"] = hdr
-        hdr_row["overexposed"] = "HDR_MERGE"
-        df = pd.concat([df, pd.DataFrame([hdr_row])], ignore_index=True)
-        hdr_added = True
-        #plt.yscale('log')
-
-if hdr_added:
-    print("HDR merged Ne added")
+if merged_rows:
+    print(f"{len(merged_rows)} merged spectra added")
+    df = pd.concat([df, pd.DataFrame(merged_rows)], ignore_index=True)
     df.to_hdf(product["h5"], key='templates_read', mode='w')
     df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)

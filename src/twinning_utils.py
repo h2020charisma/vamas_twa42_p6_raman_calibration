@@ -32,7 +32,8 @@ from sklearn.linear_model import LinearRegression
 
 from utils import (calibrate_sample, get_config_intensity_units, get_config_units,
                    intensity_to_counts, load_calibration_model, load_spectrum_df,
-                   load_ycalibration_models, parse_numeric_value, trim_axes, trim_sample)
+                   load_ycalibration_models, numeric_column, parse_numeric_value, power_level, same_power,
+                   trim_axes, trim_sample, MERGED)
 
 logger = logging.getLogger(__name__)
 
@@ -142,12 +143,6 @@ def _not_overexposed(df):
     return df["overexposed"].isna() | (df["overexposed"] == "NO")
 
 
-def _power_levels(df):
-    """The laser power that identifies a level: %, or mW if there is no %."""
-    percent, mw = (df[c].map(parse_numeric_value) for c in ("laser_power_percent", "laser_power_mW"))
-    return percent.map("{:g} %".format).where(percent.notna(), mw.map("{:g} mW".format))
-
-
 def add_spectra_without_background(rows, kept, cfg, key):
     """Use the spectra as measured at the laser powers that have none with subtracted background.
 
@@ -158,7 +153,7 @@ def add_spectra_without_background(rows, kept, cfg, key):
     raw = rows.loc[~rows["background"].isin([SUBTRACTED, "BACKGROUND_ONLY"]) & _not_overexposed(rows)]
     if raw.empty:
         return kept
-    raw = raw.loc[~_power_levels(raw).isin(_power_levels(kept))]
+    raw = raw.loc[~power_level(raw).isin(power_level(kept))]
     spectra = {}
     for index, row in raw.iterrows():
         try:
@@ -198,7 +193,8 @@ def select_tips_rows(df, tips_tag):
     Keeps background-subtracted, non-overexposed rows of the given sample tag
     (overexposed "NO" or unset; values include "NO", free text, "HDR_MERGE").
     templates_read also holds the raw and BACKGROUND_ONLY rows, which must not
-    be averaged with the subtracted ones (CWA 18134 section 6.2).
+    be averaged with the subtracted ones (CWA 18134 section 6.2). Replicates of TiPS
+    averaged by spectraframe_load.py are used instead of the single spectra.
 
     Returns:
         (kept_df, info): kept rows and a dict with n_tagged /
@@ -213,7 +209,12 @@ def select_tips_rows(df, tips_tag):
     info["n_dropped_background"] = int((~subtracted).sum())
     tagged = tagged.loc[subtracted]
     ok = _not_overexposed(tagged)
-    info["n_dropped_overexposed"] = int((~ok).sum())
+    merged = tagged["overexposed"] == MERGED if "overexposed" in tagged else ~ok
+    info["n_dropped_overexposed"] = int((~ok & ~merged).sum())
+    if merged.any() and str(tips_tag).lower().startswith("tips"):
+        level = (power_level(tagged) + numeric_column(tagged, "integration_time_ms").map(" {:g} ms ".format)
+                 + same_power(tagged).astype(str))
+        ok = merged | (ok & ~level.isin(level[merged]))
     return tagged.loc[ok], info
 
 

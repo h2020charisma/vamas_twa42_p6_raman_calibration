@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import traceback
 from utils import (find_peaks, plot_si_peak, get_config_units, 
                    load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_reference,
-                   init_logging, toc_heading)
+                   init_logging, toc_heading, average_spe)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
     compare_before_after_calibration,
@@ -129,7 +129,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         spe_neon = test_shift(spe_neon)
 
         try:
-            spe_sil = op_data.loc[op_data["sample"] == si_tag]["spectrum"].iloc[0]
+            spe_sil = average_spe(op_data, si_tag)
+            if spe_sil is None:
+                raise ValueError(f"{key} {laser_wl}nm {optical_path}: no {si_tag} spectrum")
         except Exception as err:
             logger.warning(err)
             continue
@@ -350,10 +352,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
         for idx, (ax, tag) in enumerate(zip(axes[:n_plots], tags)):
             try:
-                spe_match = op_data.loc[op_data["sample"] == tag, "spectrum"]
-                if spe_match.empty:
+                spe = average_spe(op_data, tag)
+                if spe is None:
                     continue
-                spe = spe_match.iloc[0]
                 spe = test_shift(spe)
                 spe.y = spe.y - np.min(spe.y)
                 spe_units=get_config_units(_config, key, 

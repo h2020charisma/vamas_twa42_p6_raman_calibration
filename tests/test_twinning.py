@@ -325,6 +325,19 @@ def test_very_small_intensities_are_fitted():
     assert cmp.correction_factor == pytest.approx(1e7, rel=0.03)
 
 
+def test_averaged_replicates_replace_the_single_spectra():
+    """Averaged by spectraframe_load.py; a level without replicates keeps its spectrum."""
+    rows = pd.DataFrame(
+        [("TiPS_Ti", "BACKGROUND_SUBTRACTED", over, percent, 2. * percent, time, name) for over, percent, time, name in [
+            ("NO", 20, 1000, "a"), ("NO", 20, 1000, "b"), ("HDR_MERGE", 20, 1000, "mean of a and b"),
+            ("NO", 20, 500, "other time"), ("NO", 40, 1000, "single"), ("YES", 40, 1000, "overexposed")]],
+        columns=["sample", "background", "overexposed", "laser_power_percent", "laser_power_mW",
+                 "integration_time_ms", "spectrum"])
+    kept, info = select_tips_rows(rows, "TiPS_Ti")
+    assert kept["spectrum"].tolist() == ["mean of a and b", "other time", "single"]
+    assert info["n_dropped_overexposed"] == 1
+
+
 def test_select_tips_rows_keeps_only_background_subtracted():
     """templates_read holds raw, dark and subtracted rows side by side (§6.2)."""
     df = pd.DataFrame({

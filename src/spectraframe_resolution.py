@@ -26,8 +26,8 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
-from utils import (get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason, init_logging,
-                   load_calibration_model, load_config, toc_heading)
+from utils import (average_spe, get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason,
+                   init_logging, load_calibration_model, load_config, toc_heading)
 
 # + tags=["parameters"]
 product = None
@@ -50,8 +50,7 @@ def select_spectrum(op_data, tag, prefer_hdr=False):
         if not matching_row.empty:
             logger.info(f"{tag}: using HDR merge")
             return matching_row["spectrum"].iloc[0]
-    matching_row = op_data.loc[op_data["sample"] == tag, "spectrum"]
-    return None if matching_row.empty else matching_row.iloc[0]
+    return average_spe(op_data, tag)
 
 
 def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
@@ -252,11 +251,12 @@ try:
     if _skip:
         toc_heading(f"Not calibrated: {_skip}", "h2")
         logger.warning(f"{key}: resolution skipped, {_skip}")
-        # empty products, so that the later tasks can run
-        df_peaks, df_curves, df_summary = (
-            pd.DataFrame(columns=["key", "laser_wl", "optical_path"]) for _ in range(3))
+        results = [pd.DataFrame()] * 3
     else:
-        df_peaks, df_curves, df_summary = main(df, calmodel_path, _config)
+        results = main(df, calmodel_path, _config)
+    # with column names even if there is nothing, so that the later tasks can read the files
+    df_peaks, df_curves, df_summary = (
+        pd.DataFrame(columns=["key", "laser_wl", "optical_path"]) if frame.empty else frame for frame in results)
     df_peaks.to_csv(product["peaks"], index=False)
     df_curves.to_csv(product["curves"], index=False)
     df_summary.to_csv(product["summary"], index=False)

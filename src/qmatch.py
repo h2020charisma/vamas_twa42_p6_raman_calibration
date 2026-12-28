@@ -9,6 +9,7 @@ from ramanchada2.misc.utils.ramanshift_to_wavelength import (
 )
 import matplotlib.pyplot as plt
 import traceback
+from plot_style import panel_figsize
 from utils import (find_peaks, plot_si_peak, get_config_units, 
                    load_config, get_config_findkw, init_logging)
 import os.path
@@ -101,7 +102,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         else:
             spe_neon = op_data.loc[op_data["sample"] == neon_tag]["spectrum"].iloc[0]
 
-        fig, (ax_spe, ax_cal, ax_si) = plt.subplots(1,3, figsize=(15, 3))  
+        fig, (ax_spe, ax_cal, ax_si) = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")  
         ax_cal.vlines(
             nist_peaks,
             ymin=0,
@@ -110,7 +111,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             label="NIST"
         )   
         for offset in [0, 3, 5, 10]:
-            fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(15, 5))   
+            fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=panel_figsize(2, 2, height=2.8, width=5.2), layout="constrained")   
             ax1.set_title(f"{key} {laser_wl}nm {optical_path}  offset{offset}")
             spe_neon.plot(label="Ne original", ax=ax1)          
             spe = test_shift(spe_neon, offset)

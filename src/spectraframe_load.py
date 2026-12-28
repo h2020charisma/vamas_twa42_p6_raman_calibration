@@ -9,6 +9,7 @@ from IPython.display import display, HTML
 import os.path
 from pathlib import Path
 import matplotlib.pyplot as plt
+from plot_style import panel_figsize, COLORS
 import pandas as pd
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible
@@ -94,8 +95,8 @@ for group_keys, sample_data in grouped_df:
     except Exception as err:
         print(err)
         continue
-    fig, ax = plt.subplots(1, 1, figsize=(15, 3))
-    ax.title.set_text("{} {}".format(group_keys[0], group_keys[1]))
+    fig, ax = plt.subplots(1, 1, figsize=(15, 3.4), layout="constrained")
+    ax.set_title("{} {}".format(group_keys[0], group_keys[1]))
     x_unit = get_xunit(sample_data["sample"].unique()[0], entry)
     sample_data["spectrum"] = _spe
     try:
@@ -107,7 +108,11 @@ for group_keys, sample_data in grouped_df:
             axis=1)
         
         ax.set_xlabel(f"{unicode_unit(x_unit)}")
-        ax.set_ylabel(f"Intensity (a.u.)")        
+        ax.set_ylabel("Intensity / a.u.")
+        _h, _l = ax.get_legend_handles_labels()
+        if _h:  # legend below the plot, so the spectra keep the full width
+            ax.get_legend() and ax.get_legend().remove()
+            fig.legend(_h, _l, loc="outside lower center", ncol=3, fontsize=7)
         #plt.xlabel(f"Wavenumber ({unicode_unit(unit)})")
     except Exception as err:
         print(err)
@@ -151,15 +156,17 @@ for index, row in df_bkg_notsubtracted.iterrows():
         continue
     toc_collapsible(f"{row['sample']} ({row['optical_path']}) : {Path(row['file_name']).relative_to(root)}",
                     Path(row["background_file"]).relative_to(root))
-    fig, (ax, tax) = plt.subplots(2, 1, figsize=(15, 4))
-    ax.title.set_text(os.path.basename(row["file_name"])) 
+    fig, (ax, tax) = plt.subplots(2, 1, figsize=(15, 4.4), sharex=True, layout="constrained")
+    ax.set_title(os.path.basename(row["file_name"]))
+    ax.set_ylabel("Intensity / a.u.")
+    tax.set_ylabel("Background / a.u.")
 
     new_row = row.copy()
     if os.path.isfile(row["background_file"]):
         spe_bkg = load_spectrum(row["background_file"])
-        spe_bkg.plot(label="BACKGROUND_ONLY", ax=tax, linestyle='-', color='red')
+        spe_bkg.plot(label="BACKGROUND_ONLY", ax=tax, linestyle='-', linewidth=0.8, color=COLORS["measured"])
         spe_bkg_nospikes = spe_bkg.recover_spikes()
-        spe_bkg_nospikes.plot(label="Background_only_nospikes", ax=tax, linestyle='--', color='gray')
+        spe_bkg_nospikes.plot(label="Background_only_nospikes", ax=tax, linestyle='--', linewidth=0.8, color=COLORS["calibrated"])
     else:
         spe_bkg_nospikes = None
     if not os.path.isfile(row["file_name"]):
@@ -167,7 +174,7 @@ for index, row in df_bkg_notsubtracted.iterrows():
         ax.title.set_text("⚠️ File not found: {}".format(os.path.basename(row["file_name"]))) 
         continue
     spe = load_spectrum(row["file_name"])
-    spe.plot(label="BACKGROUND_NOT_SUBTRACTED {} ({})".format(row["sample"], row["optical_path"]), ax=ax)    
+    spe.plot(label="not subtracted", ax=ax, linewidth=1.0, color=COLORS["measured"])    
 
     new_spe = spe if is_in_skip(_config, key, filename=os.path.basename(row["background_file"])) or spe_bkg_nospikes is None else spe - spe_bkg_nospikes
     
@@ -180,8 +187,9 @@ for index, row in df_bkg_notsubtracted.iterrows():
     # new_spe = new_spe.recover_spikes()
 
     new_row["spectrum"] = new_spe
-    new_spe.plot(label="Background_Substracted {} ({})".format(row["sample"], 
-                                    row["optical_path"]), ax=ax.twinx(), linestyle='--', color='orange')
+    new_spe.plot(label="background subtracted", ax=ax, linestyle='--', linewidth=1.0, color=COLORS["calibrated"])
+    ax.set_xlabel(f"{unicode_unit(get_xunit(row['sample'], entry))}")
+    tax.legend(loc="upper right")
     new_row["background"] = "BACKGROUND_SUBTRACTED"
     new_rows.append(new_row)
     display(fig)
@@ -233,11 +241,14 @@ for (laser_wl, optical_path, sample), rows in df_repeats.groupby(["laser_wl", "o
             merged_row["laser_power_mW"] = power.mean()
         merged_rows.append(merged_row)
 
-        fig, axes = plt.subplots(2, 1, figsize=(15, 6))
+        fig, axes = plt.subplots(2, 1, figsize=(15, 5.6), sharex=True, layout="constrained")
         axes[0].set_title(f"{key} [{laser_wl}nm] {optical_path} {sample}: {len(op_data)} spectra")
         for time, spe in zip(times, op_data["spectrum"]):
-            spe.plot(ax=axes[0], fmt='--', label=f"{time:g} ms")
-        merged.plot(ax=axes[1], color='red', label='merged')
+            spe.plot(ax=axes[0], fmt='--', linewidth=0.8, label=f"{time:g} ms")
+        merged.plot(ax=axes[1], color=COLORS["reference"], linewidth=0.8, label='merged')
+        for _ax in axes:
+            _ax.set_ylabel("Intensity / a.u.")
+        axes[1].set_xlabel(f"{unicode_unit(get_xunit(sample, entry))}")
         display(fig)
         plt.close(fig)
 

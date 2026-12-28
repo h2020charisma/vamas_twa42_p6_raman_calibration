@@ -1,6 +1,7 @@
 import pandas as pd
 import os.path
 from pathlib import Path
+from plot_style import panel_figsize, COLORS
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
 from ramanchada2.protocols.calibration.ycalibration import (
@@ -56,15 +57,15 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
 
 def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
     """Correction curves and corrected samples of all standards of one optical path."""
-    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    fig, axes = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.4), layout="constrained")
     fig.suptitle(title)
-    axes[0].set_title("correction factor, 1 at 1000 cm⁻¹")
+    axes[0].set_title("Correction factor, 1 at 1000 cm⁻¹")
     axes[0].set_yscale("log")
     for cert, ycal in ycalmodels.items():
         x = np.linspace(*ycal.ref.raman_shift, 500)
         x = x[(x >= min(ycal.spe.x)) & (x <= max(ycal.spe.x))]
         axes[0].plot(x, intensity_factor(ycal, x), label=cert + (" (used)" if cert == used else ""))
-    axes[0].legend(fontsize=8)
+    axes[0].legend()
     for ax, tag in zip(axes[1:], [pst_tag, apap_tag]):
         ax.set_title(f"{tag}, 1 at the reference band")
         rows = op_data.loc[op_data["sample"] == tag]
@@ -81,11 +82,10 @@ def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
                 continue
             for spe, name in ([(spe_x, "x only")] if i == 0 else []) + [(spe_xy, cert)]:
                 height = np.max(spe.y[np.abs(spe.x - band) < 10])
-                ax.plot(spe.x, spe.y / height, label=name, color="black" if name == "x only" else f"C{i}", linewidth=.8)
-        ax.legend(fontsize=8)
+                ax.plot(spe.x, spe.y / height, label=name, color=COLORS["reference"] if name == "x only" else f"C{i}", linewidth=1.0)
+        ax.legend()
     for ax in axes:
-        ax.grid()
-        ax.set_xlabel("Wavenumber/cm⁻¹")
+        ax.set_xlabel("Raman shift / cm⁻¹")
     plt.show()
 
 
@@ -140,13 +140,12 @@ def main(df, calmodel_path, config):
                 continue  # no x-calibration, there is nothing to correct
             else:
                 logger.info(f"{laser_wl} {optical_path} {cert} measured on {srm_optical_path} (same laser and grating)")
-            fig, axes = plt.subplots(1, 3, figsize=(15, 3))
+            fig, axes = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
             for i in [0, 1, 2]:
-                axes[i].grid()
-                axes[i].set_xlabel('Wavenumber/cm⁻¹')
+                axes[i].set_xlabel('Raman shift / cm⁻¹')
             axes[0].set_title(f"[{key}] {laser_wl}nm {optical_path}"
                               + ("" if srm_optical_path == optical_path else f", standard of {srm_optical_path}"))
-            certs[cert].plot(ax=axes[0], color='pink')
+            certs[cert].plot(ax=axes[0], color=COLORS["neutral"])
             srm_spe = standards[cert]["spectrum"]
             try:
                 xcalmodel = load_calibration_model(laser_wl, srm_optical_path, calmodel_path)

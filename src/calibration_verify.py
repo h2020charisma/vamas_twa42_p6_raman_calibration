@@ -3,6 +3,7 @@ import pandas as pd
 from IPython.display import display
 import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
+from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, get_config_prominence_coeff, plot_biclustering, plot_spectra_heatmaps)
 from sklearn.metrics.pairwise import cosine_similarity
@@ -55,14 +56,13 @@ def get_profile(tag):
     return "Pearson4" if tag in ["Si", "S0B", "S0N"] else "Gaussian"
 
 def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units=None):
-    fig, (ax, ax1, ax2) = plt.subplots(1, 3, figsize=(15, 3))
+    fig, (ax, ax1, ax2) = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
     logger.debug(f"{modelfile} {tags}")
     calmodel.components[0].model.plot(ax=ax)
     fig.suptitle(f"[{entry}] {laser_wl}nm {optical_path}")
     calmodel.plot(ax=ax1)
-    ax1.grid()
     si_peak = calmodel.components[1].model
-    ax1.axvline(x=si_peak, color='black', linestyle='--', linewidth=2, label="Si peak {:.3f} nm".format(si_peak))
+    ax1.axvline(x=si_peak, color=COLORS["reference"], linestyle='--', linewidth=1.0, label="Si peak {:.3f} nm".format(si_peak))
     if spe_sils is not None:
         for spe_sil in spe_sils:
             sil_calibrated = calmodel.apply_calibration_x(spe_sil, spe_units=spe_units )
@@ -80,8 +80,9 @@ def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units
 
 
 def plot_distances(pairwise_distances, identifiers):
-    plt.figure(figsize=(8, 6))
-    plt.imshow(pairwise_distances, cmap='YlGnBu', interpolation='nearest')
+    plt.figure(figsize=panel_figsize(1, width=6, height=5.2), layout="constrained")
+    plt.imshow(pairwise_distances, cmap=SEQUENTIAL_CMAP, interpolation='nearest')
+    plt.grid(False)
     plt.colorbar(label='Cosine similarity')
     plt.xticks(ticks=np.arange(len(identifiers)), labels=identifiers, rotation=90)
     plt.yticks(ticks=np.arange(len(identifiers)), labels=identifiers)
@@ -139,7 +140,7 @@ for key in upstream["spectracal_*"].keys():
             spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=(520.45-50, 520.45+50))
 
         plot_model(calmodel, entry, laser_wl, optical_path, [spe_sil],spe_units=si_units )
-        fig, (ax, ax1, ax2, ax3) = plt.subplots(1, 4, figsize=(15, 3))
+        fig, (ax, ax1, ax2, ax3) = plt.subplots(1, 4, figsize=panel_figsize(4, width=3.0), layout="constrained")
         _id = f"[{entry}] {laser_wl}nm {optical_path}"
         fig.suptitle(_id)
         axes = {pst_tag: ax, validation_tag: ax1, calcite_tag: ax2,
@@ -211,13 +212,17 @@ for key in upstream["spectracal_*"].keys():
 
                 if plot_resampled:
                     spe_resampled.plot(ax=axis, label=tag)   
-                    spe_cal_resampled.plot(ax=axis.twinx(), label=f"{tag} {mode}-calibrated", linestyle='--', linewidth=1, color="orange")
-                    axis.set_xlabel('Wavenumber/cm⁻¹')
+                    _ax_cal = axis.twinx()
+                    _ax_cal.grid(False)
+                    spe_cal_resampled.plot(ax=_ax_cal, label=f"{tag} {mode}-calibrated", linestyle='--', linewidth=1, color=COLORS["calibrated"])
+                    axis.set_xlabel('Raman shift / cm⁻¹')
                 else:
                     spe.plot(ax=axis, label=tag)
-                    spe_calibrated.plot(ax=axis.twinx(), label=f"{tag} {mode}-calibrated", color="orange", 
+                    _ax_cal = axis.twinx()
+                    _ax_cal.grid(False)
+                    spe_calibrated.plot(ax=_ax_cal, label=f"{tag} {mode}-calibrated", color=COLORS["calibrated"],
                                         linestyle='--', linewidth=1)
-                    axis.set_xlabel('Wavenumber/cm⁻¹')
+                    axis.set_xlabel('Raman shift / cm⁻¹')
 
                 spe_cal_resampled = spe_cal_resampled.normalize(
                     strategy=strategy)
@@ -232,7 +237,6 @@ for key in upstream["spectracal_*"].keys():
                 calibrated[tag]["id"].append(_id)
             except Exception:
                 traceback.print_exc()
-            axis.grid()
 
 # assignment/monotonic matchers name the column "distance" (singular)
 if matched_peaks is not None and "distances" not in matched_peaks.columns and "distance" in matched_peaks.columns:
@@ -308,7 +312,7 @@ for tag in original:
 
     if len(id_calibrated) > 1:
         # make a 3x2 grid; bottom row spans both columns
-        fig = plt.figure(figsize=(16, 14))
+        fig = plt.figure(figsize=(10.8, 8.6), layout="constrained")
         gs = fig.add_gridspec(2, 2, height_ratios=[1, 1])
         ax_hist1 = fig.add_subplot(gs[0, 0])
         ax_biclust1 = fig.add_subplot(gs[0, 1])
@@ -326,9 +330,8 @@ for tag in original:
                 cos_sim_values = cos_sim_matrix[upper_tri_indices]
 
                 bins = np.linspace(0, 1, num=50)
-                ax_hist.hist(cos_sim_values, bins=bins, color='blue', edgecolor='black')
+                ax_hist.hist(cos_sim_values, bins=bins, color=COLORS["measured"], edgecolor='white', linewidth=0.4)
                 ax_hist.set_xlim(0, 1)
-                ax_hist.grid()
                 ax_hist.set_xlabel("Cosine similarity")
                 ax_hist.set_ylabel("Frequency")
 
@@ -340,7 +343,6 @@ for tag in original:
                 try:
                     plot_biclustering(cos_sim_matrix, ids[index],
                                     title=labels[index], ax=ax_biclust)
-                    fig.tight_layout(rect=[0, 0, 1, 0.95])  # leave space for title
                 except Exception as e:
                     logger.error(f"Biclustering plot failed for {tag} ({labels[index]}): {e}")
 
@@ -363,17 +365,16 @@ for tag in original:
         ncols = min(n_spectra, 4)  # up to 6 spectra per row
         nrows = int(np.ceil(n_spectra / ncols))
 
-        fig_spec, axes = plt.subplots(nrows, ncols, figsize=(4*ncols, 3*nrows), sharex=True, sharey=True)
+        fig_spec, axes = plt.subplots(nrows, ncols, figsize=(3.4*ncols, 2.6*nrows + 0.6), sharex=True, sharey=True, layout="constrained")
         axes = np.atleast_1d(axes).flatten()
 
         for i in range(n_spectra):
             ax = axes[i]
-            ax.plot(wavelength, y_original[i, :], color='blue', alpha=0.7, label='original')
-            ax.plot(wavelength, y_calibrated[i, :], color='orange', alpha=0.7, label=f'{mode}-calibrated', linestyle=":")
-            ax.set_title(id_original[i] if i < len(id_original) else f"Spectrum {i+1}")
-            ax.grid(True)
+            ax.plot(wavelength, y_original[i, :], color=COLORS["measured"], alpha=0.9, linewidth=1.0, label='original')
+            ax.plot(wavelength, y_calibrated[i, :], color=COLORS["calibrated"], alpha=0.9, linewidth=1.0, label=f'{mode}-calibrated', linestyle="--")
+            ax.set_title(id_original[i] if i < len(id_original) else f"Spectrum {i+1}", fontsize=8)
             if i % ncols == 0:
-                ax.set_ylabel("Intensity (a.u.)")
+                ax.set_ylabel("Intensity / a.u.")
             if i >= (nrows - 1) * ncols:
                 ax.set_xlabel(f"{unicode_unit('cm-1')}")
 
@@ -384,11 +385,10 @@ for tag in original:
         # Shared legend outside
         if len(axes) >1 :
             handles, labels_ = axes[0].get_legend_handles_labels()
-            fig_spec.legend(handles, labels_, loc='upper center', ncol=2, frameon=False)
+            fig_spec.legend(handles, labels_, loc='outside upper right', ncol=2)
         else:
             fig_spec.legend()
-        fig_spec.suptitle(f"{tag}", fontsize=14)
-        fig_spec.tight_layout(rect=[0, 0, 1, 0.9])
+        fig_spec.suptitle(f"{tag}")
 
         plt.show()
 

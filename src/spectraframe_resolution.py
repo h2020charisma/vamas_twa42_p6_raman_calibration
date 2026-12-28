@@ -26,6 +26,7 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
+from plot_style import panel_figsize, COLORS
 from utils import (average_spe, get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason,
                    init_logging, load_calibration_model, load_config, toc_heading)
 
@@ -56,44 +57,40 @@ def select_spectrum(op_data, tag, prefer_hdr=False):
 def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
                sped_sres, calcite_peak, sres, uniform_grid=False,
                sres_plausible=None):
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 4))
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.4), layout="constrained")
     fig.suptitle(entry_id)
 
-    ax1.plot(x_sped, sped, color="blue")
+    ax1.plot(x_sped, sped, color=COLORS["measured"])
     if uniform_grid:
         ax1.text(0.03, 0.95, "resampled export grid,\nnot detector pixels",
-                 transform=ax1.transAxes, va="top", fontsize=8, color="#a33327",
+                 transform=ax1.transAxes, va="top", fontsize=7, color="#a33327",
                  bbox=dict(boxstyle="round", facecolor="white", alpha=0.8))
-    ax1.set_xlabel("Raman shift/cm⁻¹")
-    ax1.set_ylabel("Spectral distribution/cm⁻¹ per pixel")
+    ax1.set_xlabel("Raman shift / cm⁻¹")
+    ax1.set_ylabel("Spectral distribution / cm⁻¹ per pixel")
     ax1.set_title("Spectral distribution curve")
-    ax1.grid()
 
-    ax2.scatter(ne_peaks["center"], ne_peaks["fwhm"], label="Ne peak FWHM", color="blue")
+    ax2.scatter(ne_peaks["center"], ne_peaks["fwhm"], label="Ne peak FWHM", color=COLORS["measured"], s=14)
     if np.isfinite(pixel_res).any():
-        ax2.plot(x_sped, pixel_res, color="orange", label="pixel resolution curve")
+        ax2.plot(x_sped, pixel_res, color=COLORS["calibrated"], label="pixel resolution curve")
     if np.isfinite(spectral_res).any():
-        ax2.plot(x_sped, spectral_res, color="green", linestyle="--",
+        ax2.plot(x_sped, spectral_res, color=COLORS["reference"], linestyle="--",
                  label="spectral resolution curve")
     if calcite_peak is not None:
         _sres_label = f"SRes (calcite, E2529) {sres:.2f} cm⁻¹"
         if sres_plausible is False:
             _sres_label += " — implausible, not applied"
-        ax2.scatter([calcite_peak["center"]], [sres], color="red", marker="x", s=80,
+        ax2.scatter([calcite_peak["center"]], [sres], color=COLORS["warn"], marker="x", s=40,
                     label=_sres_label)
-    ax2.set_xlabel("Raman shift/cm⁻¹")
-    ax2.set_ylabel("FWHM/cm⁻¹")
+    ax2.set_xlabel("Raman shift / cm⁻¹")
+    ax2.set_ylabel("FWHM / cm⁻¹")
     ax2.set_title("Pixel & spectral resolution curves")
-    ax2.grid()
-    ax2.legend()
+    ax2.legend(loc="best")
 
     if sped_sres is not None:
-        ax3.plot(x_sped, sped_sres, color="purple")
-    ax3.set_xlabel("Raman shift/cm⁻¹")
+        ax3.plot(x_sped, sped_sres, color=COLORS["measured"])
+    ax3.set_xlabel("Raman shift / cm⁻¹")
     ax3.set_ylabel("SpeD:SRes")
     ax3.set_title("SpeD:SRes curve")
-    ax3.grid()
-    plt.tight_layout()
     plt.show()
     note = (
         "Narrow dips at a handful of regularly-spaced points in the spectral "

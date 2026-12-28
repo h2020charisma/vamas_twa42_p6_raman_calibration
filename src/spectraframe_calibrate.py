@@ -7,6 +7,7 @@ import ramanchada2.misc.constants as rc2const
 from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
+from plot_style import panel_figsize, COLORS
 from utils import (find_peaks, plot_si_peak, get_config_units, 
                    load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_reference,
                    init_logging, toc_heading, average_spe)
@@ -57,20 +58,22 @@ def plot_calibration(model_ne, xmin_nm, xmax_nm, npoints=2000, ax=None):
             logger.debug(f"*** Number of non-monotonic points: {nonmonotonic_count} ****")
 
         # Plot monotonic and non-monotonic segments
-        for i in range(len(x_range) - 1):
-            if is_nonmonotonic[i]:
-                continue
-            ax.plot(x_range[i:i+2], predicted_y[i:i+2], color='blue')
+        # one line for the monotonic part, one masked overlay for the decreasing steps
+        y_ok = np.where(np.append(~is_nonmonotonic, True), predicted_y, np.nan)
+        ax.plot(x_range, y_ok, color=COLORS["ok"], label="monotonic")
         if nonmonotonic_count > 0:
-            for i in range(len(x_range) - 1):
-                if is_nonmonotonic[i]:
-                    ax.plot(x_range[i:i+2], predicted_y[i:i+2], color='red')            
+            # a step i is decreasing: mark both of its end points
+            bad = np.zeros(len(x_range), dtype=bool)
+            bad[:-1] |= is_nonmonotonic
+            bad[1:] |= is_nonmonotonic
+            ax.plot(x_range, np.where(bad, predicted_y, np.nan), color=COLORS["warn"], linewidth=2.0,
+                    label="non-monotonic")
+            ax.legend(loc="upper left")
         # ax.scatter(x_range, predicted_y)
-        ax.set_ylabel("Wavelength/nm")
-        ax.set_xlabel("Wavelength/nm")
+        ax.set_ylabel("Calibrated wavelength / nm")
+        ax.set_xlabel("Wavelength / nm")
         if nonmonotonic_count > 0:
             ax.set_title(f"Number of non-monotonic points: {nonmonotonic_count} ")
-        ax.grid()
     except Exception as err:
         logger.error(err)
 
@@ -108,7 +111,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
     matched_peaks = None
     for group_keys, op_data in grouped_df:
         _success = False
-        fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 3)) 
+        fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
         laser_wl = int(group_keys[0])
         optical_path = group_keys[1]
 
@@ -210,13 +213,11 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
         if not _success:
             continue
-        ax1.grid()
-        ax2.grid()
 
         # The second step of the X calibration - Laser zeroing
 
         try:
-            fig, (ax, ax1) = plt.subplots(1, 2, figsize=(15, 3))
+            fig, (ax, ax1) = plt.subplots(1, 2, figsize=panel_figsize(2, width=4.5), layout="constrained")
             find_kw = get_config_findkw(_config, key, "si")
             logger.debug(find_kw)
             # options for finding peaks    
@@ -231,7 +232,6 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             spe_sil_ne_calib.plot(ax=ax, label="Si [Ne calibrated only] len={}".
                                 format(len(spe_sil_ne_calib.x)), fmt='+-')
             ax.set_xlabel("Wavelength/nm")
-            ax.grid()
             #ay = ax.twiny()
             #ay.set_xlabel(_si_units)
             #spe_sil_resampled.plot(ax = ay, label="original", color="red")
@@ -289,7 +289,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                 profile="Pearson4"
                 # profile="Gaussian"
             )
-            ax.axvline(x=model_si.model, color='black', linestyle='--', linewidth=2, label="Peak found {:.3f} nm".format(model_si.model))
+            ax.axvline(x=model_si.model, color=COLORS["reference"], linestyle='--', linewidth=1.0, label="Peak found {:.3f} nm".format(model_si.model))
             logger.info(model_si)
             model_si.fit_res.plot(ax=ax, label="fitres",  linestyle='--')
             # print("fit_res", model_si.fit_res)
@@ -345,7 +345,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         n_cols = min(3, n_plots)  # Maximum 3 columns
         n_rows = int(np.ceil(n_plots / n_cols))
 
-        fig, axes = plt.subplots(n_rows, n_cols, figsize=(6*n_cols, 4*n_rows))
+        fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.6*n_cols, 3.0*n_rows), layout="constrained")
 
         # Flatten axes array for easy iteration
         axes = np.array(axes).flatten()
@@ -365,8 +365,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                     spe.plot(label=f"{tag} [{spe_units}]", ax=ax.twinx())
                 else:
                     spe.plot(label=tag, ax=ax)
-                spe_cal.plot(label=f"calibrated {tag}", ax=ax, linestyle='--', color="orange")
-                ax.grid()
+                spe_cal.plot(label=f"calibrated {tag}", ax=ax, linestyle='--', color=COLORS["calibrated"])
                 ax.legend()
                 ax.set_title(tag)
             except Exception as err:
@@ -377,7 +376,6 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         for idx in range(n_plots, len(axes)):
             axes[idx].set_visible(False)
 
-        plt.tight_layout()
         plt.show()
     matched_peaks["key"] = key
     matched_peaks["match_mode"] = match_mode

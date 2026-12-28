@@ -25,6 +25,7 @@ from ramanchada2.protocols.spectraframe import SpectraFrame
 
 from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
                             TWINNING_GROUPING_COLS, prepare_key_groups)
+from plot_style import panel_figsize, COLORS
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
 # + tags=["parameters"]
@@ -118,7 +119,7 @@ def split_validation(frame):
 def save_and_show(fig, filename):
     """Save a figure to the plots product and embed it in the report."""
     path = os.path.join(product["plots"], filename)
-    fig.savefig(path, dpi=150)
+    fig.savefig(path)
     plt.close(fig)
     display(Image(filename=path))
 
@@ -134,22 +135,21 @@ def plot_pair(cmp, stem):
 
 def plot_spectra(reference, twinned, cf, filename, title=""):
     """Normalized spectra before and after the CF, reference in black."""
-    fig, (ax_pre, ax_post) = plt.subplots(1, 2, figsize=(14, 3), sharex=True)
+    fig, (ax_pre, ax_post) = plt.subplots(1, 2, figsize=panel_figsize(2, width=5.2), sharex=True, sharey=True, layout="constrained")
     ax_pre.set_title(f"{title} normalized, pre-CF".strip())
     ax_post.set_title(f"{title} harmonized (CF = {cf:.4g})".strip())
     if reference is not None:
         for i, (_, row) in enumerate(reference.iterrows()):
             label = "reference" if i == 0 else "_nolegend_"
-            row["spe_processed"].plot(ax=ax_pre, color="black", label=label)
-            row["spe_processed"].plot(ax=ax_post, color="black", label=label)
+            row["spe_processed"].plot(ax=ax_pre, color=COLORS["reference"], label=label)
+            row["spe_processed"].plot(ax=ax_post, color=COLORS["reference"], label=label)
     for _, row in twinned.iterrows():
         label = f"{row['laser_power_percent']}%"
         row["spe_processed"].plot(ax=ax_pre, linestyle="--", label=label)
         row["spectrum_harmonized"].plot(ax=ax_post, linestyle="--", label=label)
-    ax_post.legend(fontsize=7)
-    ax_pre.set_xlabel("Raman shift/cm⁻¹")
-    ax_post.set_xlabel("Raman shift/cm⁻¹")
-    fig.tight_layout()
+    ax_post.legend(title="Laser power")
+    ax_pre.set_xlabel("Raman shift / cm⁻¹")
+    ax_post.set_xlabel("Raman shift / cm⁻¹")
     save_and_show(fig, filename)
 
 

@@ -8,6 +8,7 @@ import pickle
 from ramanchada2.io.experimental.rc1_parser.txt_format_readers import readTXT
 from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 import matplotlib.pyplot as plt 
+from plot_style import apply_style, patch_spectrum_plot, panel_figsize, COLORS, SEQUENTIAL_CMAP
 import numpy as np
 from sklearn.cluster import SpectralBiclustering
 from IPython.display import display, Markdown, HTML
@@ -19,6 +20,9 @@ from ramanchada2.protocols.calibration.ycalibration import (
     YCalibrationComponent, YCalibrationCertificate, CertificatesDict)
 import logging
 import sys
+
+apply_style()
+patch_spectrum_plot()
 
 
 logger = logging.getLogger(__name__)
@@ -293,25 +297,27 @@ def find_peaks(spe_test, profile="Gaussian", find_kw=None, vary_baseline=False, 
 
 def plot_si_peak(spe_sil, spe_sil_calibrated, fitres= None, ax=None):
     if ax is None:
-        fig, ax1 = plt.subplots(1, 1, figsize=(15, 3))
+        fig, ax1 = plt.subplots(1, 1, figsize=(15, 3.4), layout="constrained")
     else:
         ax1 = ax    
     if fitres is not None:
         df = fitres.to_dataframe_peaks()
         df = df.sort_values(by="height", ascending=False)
         # print("The Si peak of the calibrated spectrum (Pearson4)", df.iloc[0]["position"])
-        ax1.axvline(x=df.iloc[0]["position"], color='black', linestyle=':', linewidth=2, label="Si peak {:.3f} cm⁻¹".format(df.iloc[0]["position"]))
-        fitres.plot(ax=ax1.twinx(), label="fit res", color="magenta")
+        ax1.axvline(x=df.iloc[0]["position"], color=COLORS["reference"], linestyle=':', linewidth=1.2, label="Si peak {:.3f} cm⁻¹".format(df.iloc[0]["position"]))
+        ax_res = ax1.twinx()
+        ax_res.grid(False)
+        ax_res.spines["right"].set_visible(True)
+        fitres.plot(ax=ax_res, label="fit res", color=COLORS["neutral"])
 
-    spe_sil.plot(label="Si original", ax=ax1, color='blue')
-    spe_sil_calibrated.plot(ax=ax1, label="Si calibrated", color='orange')
-    ax1.set_xlabel('Wavenumber/cm⁻¹')
-    ax1.set_ylabel("") #Raman intensity/Arbitr.Units")    
+    spe_sil.plot(label="Si original", ax=ax1, color=COLORS["measured"])
+    spe_sil_calibrated.plot(ax=ax1, label="Si calibrated", color=COLORS["calibrated"])
+    ax1.set_xlabel('Raman shift / cm⁻¹')
+    ax1.set_ylabel("Intensity / a.u.")
     ax1.set_xlim(520-50,520+50)
     # ax1.set_xlim(300, max(spe_sil.x))
-    ax1.axvline(x=520.45, color='red', linestyle='-', linewidth=2, label="Reference 520.45 cm⁻¹")
-    ax1.legend()
-    ax1.grid()
+    ax1.axvline(x=520.45, color=COLORS["fit"], linestyle='--', linewidth=1.0, label="Reference 520.45 cm⁻¹")
+    ax1.legend(loc="upper left")
 
 
 def plot_biclustering(pairwise_distances, identifiers, title='original',ax=None):
@@ -324,12 +330,13 @@ def plot_biclustering(pairwise_distances, identifiers, title='original',ax=None)
     fit_data = pairwise_distances[np.argsort(model.row_labels_)]
     fit_data = fit_data[:, np.argsort(model.column_labels_)]
 
-    cax = ax.imshow(fit_data, cmap='YlGnBu', interpolation='nearest', vmin=0, vmax=1)
-    plt.colorbar(cax, ax=ax, label='Cosine similarity')
+    cax = ax.imshow(fit_data, cmap=SEQUENTIAL_CMAP, interpolation='nearest', vmin=0, vmax=1)
+    ax.grid(False)
+    plt.colorbar(cax, ax=ax, label='Cosine similarity', shrink=0.85)
     
     # Set ticks and labels
     ax.set_xticks(np.arange(len(identifiers)))
-    ax.set_xticklabels(np.array(identifiers)[np.argsort(model.column_labels_)], rotation=90)
+    ax.set_xticklabels(np.array(identifiers)[np.argsort(model.column_labels_)], rotation=90, fontsize=6)
     ax.set_yticks(np.arange(len(identifiers)))
     ax.set_yticklabels(np.array(identifiers)[np.argsort(model.row_labels_)])
     
@@ -468,7 +475,7 @@ def plot_spectra_heatmaps(y_original, y_calibrated, wavelength, ids, tag):
     # 2. Increase the figure height calculation for readability
     fig, axes = plt.subplots(
         2, 1,
-        figsize=(12, max(6, n_spectra * 0.45)), # Slightly taller figure
+        figsize=(8, max(5, n_spectra * 0.3)),
         sharex=True, sharey=True,
         constrained_layout=True # Handles spacing for titles/colorbars automatically
     )
@@ -481,100 +488,51 @@ def plot_spectra_heatmaps(y_original, y_calibrated, wavelength, ids, tag):
         yticks = np.arange(0.5, n_spectra, step)
         # Use the original IDs for the labels, sampled
         yticklabels = [ids[i] for i in range(0, n_spectra, step)]
-        label_fontsize = 7
+        label_fontsize = 6
     else:
         # Show all labels if the dataset is small
         yticks = np.arange(0.5, n_spectra)
         yticklabels = ids
-        label_fontsize = 8
+        label_fontsize = 7
 
     # --- Original spectra heatmap ---
     im0 = axes[0].imshow(
         y_original, aspect='auto', origin='lower',
         extent=[wavelength.min(), wavelength.max(), 0, n_spectra],
-        vmin=vmin, vmax=vmax, cmap='viridis'
+        vmin=vmin, vmax=vmax, cmap=SEQUENTIAL_CMAP
     )
-    axes[0].set_title("Original Spectra", fontsize=12)
-    axes[0].set_ylabel("Spectrum ID", fontsize=10)
+    axes[0].set_title("Original Spectra", fontsize=10)
+    axes[0].set_ylabel("Spectrum ID")
     axes[0].set_yticks(yticks)
     axes[0].set_yticklabels(yticklabels, fontsize=label_fontsize)
 
+    axes[0].grid(False)
     # --- Calibrated spectra heatmap ---
     im1 = axes[1].imshow(
         y_calibrated, aspect='auto', origin='lower',
         extent=[wavelength.min(), wavelength.max(), 0, n_spectra],
-        vmin=vmin, vmax=vmax, cmap='viridis'
+        vmin=vmin, vmax=vmax, cmap=SEQUENTIAL_CMAP
     )
-    axes[1].set_title("Calibrated Spectra", fontsize=12)
-    axes[1].set_xlabel("Wavelength (nm)", fontsize=10)
-    axes[1].set_ylabel("Spectrum ID", fontsize=10)
+    axes[1].set_title("Calibrated Spectra", fontsize=10)
+    axes[1].set_xlabel("Wavelength / nm")
+    axes[1].set_ylabel("Spectrum ID")
     axes[1].set_yticks(yticks)
     axes[1].set_yticklabels(yticklabels, fontsize=label_fontsize)
 
+    axes[1].grid(False)
     # --- Shared colorbar (Constrained layout handles placement automatically) ---
     # Use fig.colorbar and pass the list of axes.
     # We specify 'shrink' and 'aspect' to control its size relative to the axes.
     cbar = fig.colorbar(im1, ax=axes, orientation='vertical', shrink=0.9, aspect=40)
-    cbar.set_label("Intensity (a.u.)", fontsize=10)
+    cbar.set_label("Intensity / a.u.")
 
     # --- Overall Title ---
-    fig.suptitle(f"{tag}: Spectra Heatmaps (Original vs Calibrated)", fontsize=14)
+    fig.suptitle(f"{tag}: spectra before and after calibration")
 
     # The use of 'constrained_layout=True' in plt.subplots() makes the need for
     # manual adjustments like fig.tight_layout() or plt.subplots_adjust() unnecessary
     # and ensures no overlap.
 
-    plt.show()
-
-
-def plot_spectra_heatmaps1(y_original, y_calibrated, wavelength, ids, tag):
-    n_spectra = y_original.shape[0]
-    vmin = min(y_original.min(), y_calibrated.min())
-    vmax = max(y_original.max(), y_calibrated.max())
-
-    # Make figure taller for readability
-    fig, axes = plt.subplots(2, 1, figsize=(12, max(4, n_spectra * 0.4)), sharex=True, sharey=True)
-    plt.subplots_adjust(hspace=0.15)
-
-    # --- Shorten long IDs ---
-    short_ids = [id_.replace(" ", "").split("_")[0] for id_ in ids]  # keep concise prefix
-    if len(short_ids) > 20:  # if too many spectra
-        step = max(1, len(short_ids)//15)
-        yticks = np.arange(0.5, n_spectra, step)
-        yticklabels = [short_ids[i] for i in range(0, n_spectra, step)]
-    else:
-        yticks = np.arange(0.5, n_spectra)
-        yticklabels = short_ids
-
-    # --- Original spectra heatmap ---
-    im0 = axes[0].imshow(
-        y_original, aspect='auto', origin='lower',
-        extent=[wavelength.min(), wavelength.max(), 0, n_spectra],
-        vmin=vmin, vmax=vmax, cmap='viridis'
-    )
-    axes[0].set_title("Original spectra")
-    axes[0].set_ylabel("Spectrum ID")
-    axes[0].set_yticks(yticks)
-    axes[0].set_yticklabels(yticklabels, fontsize=8)
-
-    # --- Calibrated spectra heatmap ---
-    im1 = axes[1].imshow(
-        y_calibrated, aspect='auto', origin='lower',
-        extent=[wavelength.min(), wavelength.max(), 0, n_spectra],
-        vmin=vmin, vmax=vmax, cmap='viridis'
-    )
-    axes[1].set_title("Calibrated spectra")
-    axes[1].set_xlabel("Wavelength (nm)")
-    axes[1].set_ylabel("Spectrum ID")
-    axes[1].set_yticks(yticks)
-    axes[1].set_yticklabels(yticklabels, fontsize=8)
-
-    # --- Shared colorbar ---
-    cbar = fig.colorbar(im1, ax=axes, orientation='vertical', fraction=0.025, pad=0.02)
-    cbar.set_label("Intensity (a.u.)")
-
-    fig.suptitle(f"{tag}: Spectra Heatmaps (Original vs Calibrated)", fontsize=14)
-    fig.tight_layout(rect=[0, 0, 1, 0.95])
     plt.show()
 
 

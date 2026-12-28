@@ -227,13 +227,16 @@ def plot_calibration_analysis(df, units="nm", output_path='calibration_analysis_
     
     n_rows = 3 + additional_rows
     
-    # Adjust figure height
-    fig_height = 11 + max(0, additional_rows - 1) * 2.8
-    
-    fig = plt.figure(figsize=(12, fig_height), layout="constrained")
-    
-    gs = fig.add_gridspec(n_rows, 3)
-    
+    # Size the figure from the number of labs/paths: rotated tick labels, the per-lab bars and the
+    # long scatter legend need room, otherwise constrained layout squeezes the panels to thumbnails.
+    n_labs = df_inliers['lab_path'].nunique()
+    fig_width = float(np.clip(0.5 * n_labs + 6, 12, 20))
+    row_heights = [4.2, 4.6, max(4.8, 0.24 * n_labs + 1.8)] + [4.4] * additional_rows
+
+    fig = plt.figure(figsize=(fig_width, sum(row_heights)), layout="constrained")
+
+    gs = fig.add_gridspec(n_rows, 3, height_ratios=row_heights, width_ratios=[1, 1, 1.15])
+
     # Plot 1: Error distribution for all stages
     ax1 = fig.add_subplot(gs[0, 0])
     for stage in stages:
@@ -425,33 +428,44 @@ def plot_calibration_analysis(df, units="nm", output_path='calibration_analysis_
             else:  # plot_type == 1: Scatter plot
                 ax = fig.add_subplot(gs[row, col])
                 
-                lab_colors = plt.cm.Set3(np.linspace(0, 1, len(df_inliers['lab_path'].unique())))
-                
-                for idx, lab_path in enumerate(sorted(df_inliers['lab_path'].unique())):
+                lab_paths_sorted = sorted(df_inliers['lab_path'].unique())
+                many_labs = len(lab_paths_sorted) > 6
+                lab_colors = plt.cm.Set3(np.linspace(0, 1, len(lab_paths_sorted)))
+                points = []
+
+                for idx, lab_path in enumerate(lab_paths_sorted):
                     subset = df_inliers[df_inliers['lab_path'] == lab_path]
                     data1 = subset[subset['before_after'] == stage1]['abs_error_nm'].mean()
                     data2 = subset[subset['before_after'] == stage2]['abs_error_nm'].mean()
-                    
+
                     if not np.isnan(data1) and not np.isnan(data2):
-                        ax.scatter(data1, data2, s=60, alpha=0.85, 
-                                 label=lab_path, color=lab_colors[idx], 
-                                 edgecolors='white', linewidths=0.6)
-                
+                        points.append((lab_path, data1, data2))
+                        if many_labs:  # one color, no legend: the labs are named by the bar chart
+                            ax.scatter(data1, data2, s=28, alpha=0.85, color=COLORS["measured"],
+                                       edgecolors='white', linewidths=0.5)
+                        else:
+                            ax.scatter(data1, data2, s=60, alpha=0.85,
+                                       label=lab_path, color=lab_colors[idx],
+                                       edgecolors='white', linewidths=0.6)
+
                 if len(ax.collections) > 0:
                     max_val = max(ax.get_xlim()[1], ax.get_ylim()[1])
                     ax.plot([0, max_val], [0, max_val], 'k--', alpha=0.6, linewidth=1.0, label='No change')
-                
+
+                if many_labs and points:
+                    # name only the points that matter: the 3 largest remaining errors and any that got worse
+                    by_after = sorted(points, key=lambda t: t[2], reverse=True)[:3]
+                    worse = [t for t in points if t[2] > t[1]]
+                    for lab_path, d1, d2 in {t[0]: t for t in by_after + worse}.values():
+                        ax.annotate(lab_path, (d1, d2), xytext=(4, 4), textcoords='offset points', fontsize=7)
+
                 ax.set_xlabel(f'{stage1} Error ({units})')
                 ax.set_ylabel(f'{stage2} Error ({units})')
                 ax.set_title(f'{stage1} vs {stage2}')
-                
-                # Smart legend
-                n_labs = len(df_inliers['lab_path'].unique())
-                if n_labs <= 6:
+
+                if not many_labs:
                     ax.legend(fontsize=8, loc='best', framealpha=0.9)
-                else:
-                    ax.legend(bbox_to_anchor=(1.02, 1), loc='upper left', fontsize=7, framealpha=0.9)
-                
+
                 ax.grid(True)
     
     plt.savefig(output_path, bbox_inches='tight')

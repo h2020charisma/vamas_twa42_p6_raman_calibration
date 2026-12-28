@@ -81,7 +81,7 @@ def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units
 
 def plot_distances(pairwise_distances, identifiers):
     plt.figure(figsize=panel_figsize(1, width=6, height=5.2), layout="constrained")
-    plt.imshow(pairwise_distances, cmap=SEQUENTIAL_CMAP, interpolation='nearest')
+    plt.imshow(pairwise_distances, cmap='YlGnBu', interpolation='nearest')
     plt.grid(False)
     plt.colorbar(label='Cosine similarity')
     plt.xticks(ticks=np.arange(len(identifiers)), labels=identifiers, rotation=90)

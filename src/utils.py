@@ -8,7 +8,7 @@ import pickle
 from ramanchada2.io.experimental.rc1_parser.txt_format_readers import readTXT
 from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 import matplotlib.pyplot as plt 
-from plot_style import apply_style, patch_spectrum_plot, panel_figsize, COLORS, SEQUENTIAL_CMAP
+from plot_style import apply_style, patch_spectrum_plot, patch_axes_grid, panel_figsize, COLORS, SEQUENTIAL_CMAP
 import numpy as np
 from sklearn.cluster import SpectralBiclustering
 from IPython.display import display, Markdown, HTML
@@ -23,6 +23,7 @@ import sys
 
 apply_style()
 patch_spectrum_plot()
+patch_axes_grid()
 
 
 logger = logging.getLogger(__name__)
@@ -330,7 +331,7 @@ def plot_biclustering(pairwise_distances, identifiers, title='original',ax=None)
     fit_data = pairwise_distances[np.argsort(model.row_labels_)]
     fit_data = fit_data[:, np.argsort(model.column_labels_)]
 
-    cax = ax.imshow(fit_data, cmap=SEQUENTIAL_CMAP, interpolation='nearest', vmin=0, vmax=1)
+    cax = ax.imshow(fit_data, cmap='YlGnBu', interpolation='nearest', vmin=0, vmax=1)
     ax.grid(False)
     plt.colorbar(cax, ax=ax, label='Cosine similarity', shrink=0.85)
     

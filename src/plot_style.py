@@ -79,8 +79,10 @@ def apply_style():
         "grid.linewidth": 0.6,
         "grid.linestyle": "-",
         "grid.alpha": 1.0,
-        "xtick.minor.visible": True,
-        "ytick.minor.visible": True,
+        # minor ticks stay off: ramanchada2 plots call ax.grid(which="both", ...), which would
+        # add a dense second (minor) grid on top of the major one
+        "xtick.minor.visible": False,
+        "ytick.minor.visible": False,
         "xtick.minor.width": 0.5,
         "ytick.minor.width": 0.5,
         "xtick.major.size": 3.5,
@@ -132,3 +134,23 @@ def patch_spectrum_plot():
     except ImportError:  # style module stays usable without ramanchada2
         return
     Spectrum._plot = _plot_spectrum_as_line
+
+
+def patch_axes_grid():
+    """Keep one grid style: ramanchada2 plots call ``ax.grid(which="both", linestyle="--", ...)``,
+    which adds a dense minor grid in a different style on top of the house grid.
+    Calls with ``which="both"`` become a plain major grid in the style set by :func:`apply_style`.
+    """
+    from matplotlib.axes import Axes
+    if getattr(Axes.grid, "_house_style", False):
+        return
+    _orig = Axes.grid
+
+    def grid(self, visible=None, which="major", axis="both", **kwargs):
+        if which == "both":
+            which, kwargs = "major", {}
+            visible = True if visible is None else visible  # no kwargs would make grid() toggle
+        return _orig(self, visible, which=which, axis=axis, **kwargs)
+
+    grid._house_style = True
+    Axes.grid = grid

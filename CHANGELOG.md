@@ -1,0 +1,73 @@
+# Changelog
+
+## `feature/cwa18134-twinning-pipeline` (unreleased, since `main`)
+
+Adds the CWA 18134 twinning stage, a participants status table, more flexible loading and
+calibration settings, and a shared publication-style figure setup.
+
+### Added
+
+- **Twinning (CWA 18134)**
+  - `pipeline.twinning.yaml` with the stages load, x-calibration, y-calibration and `twinning`
+    (grid `xy`, `x`), implemented in `twinning.py` and `twinning_utils.py`
+    (correction factor and Q_HI per reference/twinned pair).
+  - Separate configuration in `env.twinning.example.yaml`, kept apart from `env.yaml`.
+  - Twinning of instruments measured at different laser powers, also with the laser power in %.
+  - Spectra are x-calibrated and y-calibrated with the code of `calibration_verify`, and the
+    correction factor is applied to other samples.
+  - Twinning with incomplete TiPS data; failed TiO2 peak fits are repeated.
+  - Tests: `tests/test_twinning.py`, `tests/test_twinning_stage.py`.
+- **Participants status table** (`participants_status.py`, `status_utils.py`): what is needed
+  for calibration and for twinning, skip flags, and reuse of intensity standards.
+  Tests: `tests/test_participants_status.py`.
+- **Skill `include-participant`** (`.claude/skills/include-participant/`) with a
+  `check_participant.py` helper, for adding a participant folder to the pipeline.
+- **Shared figure style** (`src/plot_style.py`, applied from `utils.py`):
+  - one set of rcParams: fonts, sizes, thin lines, visible light-gray grid, 150 dpi for the
+    reports and 300 dpi for saved files;
+  - fixed-order, colorblind-safe palette and named colors for reference, measured and
+    calibrated data;
+  - `panel_figsize()` instead of hardcoded `figsize` values;
+  - `legend_below()`, `combined_legend()` and `xaxis_label()` helpers.
+- Relative paths in reports: `relative_path()` and `paths_relative_to_root()` in `utils.py`;
+  the log output shown in the reports is made relative by `RelativePathFilter`
+  (`init_logging(..., roots=[config_root])`). The log files keep the full paths.
+- Documentation: CWA 18134 summary, x- and y-calibration notes, README sections for the
+  new stages; `AGENTS.md` tells agents how to run the pipeline.
+
+### Changed
+
+- **Loading**
+  - Counts-per-second intensities and 660 nm lasers are supported.
+  - `preprocess.trim_axes` is applied when spectra are loaded; a trim range per sample is allowed.
+  - Files listed in the configuration are ignored; empty template rows are ignored.
+  - ENLIGHTEN files are read by their column names.
+  - Repeated spectra of all samples are merged, and the file names are checked against the template.
+- **Calibration**
+  - Smaller default peak window for neon; configurable noise threshold for neon and silicon;
+    option `neon_exclude` to leave out neon reference lines.
+  - Preferred intensity standard (`intensity_standard` in the configuration).
+  - The calibration models saved by the pipeline are loaded with pickle allowed.
+- **Figures** (all stages): thin continuous lines for spectra with no markers or error-bar
+  glyphs (`Spectrum.plot()` always called `errorbar`; error-free spectra are now drawn with
+  `ax.plot`); legends below the plots instead of on top of the data; one grid per plot
+  (no grid on twin axes; ramanchada2's `ax.grid(which="both")` calls give the house grid);
+  axis labels with quantity and unit, for example "Raman shift / cm⁻¹"; Arial with a DejaVu
+  Sans fallback so that `cm⁻¹` renders; constrained layout; x-calibration curve drawn as one
+  line with the non-monotonic part overlaid. The `spectraframe_load` figures stay full width.
+- **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
+  no legend for more than 6 labs (only the worst points are labeled).
+- The similarity heatmaps keep the `YlGnBu` colormap.
+
+### Removed
+
+- `plot_spectra_heatmaps1()` in `utils.py`, an unused near-copy of `plot_spectra_heatmaps()`.
+
+### Notes
+
+- The processed output folder name is unchanged: `processed_{fit_ne_peaks}_{match_mode}_{interpolator}`.
+- The new figure style shows in a report only after its stage reruns; existing HTML files keep
+  the old look. For one participant, for example:
+  `cd src && uv run ploomber task spectraframe_P6_0101 --force`.
+- The changelog is summarized from the commit messages of the branch; the figure items are
+  checked on synthetic data only, not on a full pipeline run.

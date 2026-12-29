@@ -1,7 +1,7 @@
 import pandas as pd
 import os.path
 from pathlib import Path
-from plot_style import panel_figsize, COLORS
+from plot_style import panel_figsize, COLORS, combined_legend
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
 from ramanchada2.protocols.calibration.ycalibration import (
@@ -29,7 +29,7 @@ apap_tag = None
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent , f"spectracaly_{key}.log")
+logger = init_logging(Path(product["nb"]).parent , f"spectracaly_{key}.log", roots=[config_root])
 
 _config = load_config(os.path.join(config_root, config_templates))
 warnings.filterwarnings('ignore')
@@ -194,6 +194,8 @@ def main(df, calmodel_path, config):
 
                 spe_ycalibrated = ycal.process(spe_to_correct)
                 spe_ycalibrated.plot(ax=axes[index+1].twinx(), fmt='--', color='orange', label='y-calibrated')
+            for _ax in axes:
+                combined_legend(_ax)
         if ycalmodels:
             tables.append(report_standards(
                 op_data, laser_wl, optical_path, load_calibration_model(laser_wl, optical_path, calmodel_path),

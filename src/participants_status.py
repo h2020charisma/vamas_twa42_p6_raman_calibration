@@ -28,7 +28,7 @@ max_error = 1.0
 context = ""
 # -
 
-logger = init_logging(Path(product["nb"]).parent, "participants_status.log", console_level=logging.WARNING)
+logger = init_logging(Path(product["nb"]).parent, "participants_status.log", console_level=logging.WARNING, roots=[config_root])
 _config = load_config(os.path.join(config_root, config_templates))
 certificates = CertificatesDict()
 

@@ -8,7 +8,7 @@ import pickle
 from ramanchada2.io.experimental.rc1_parser.txt_format_readers import readTXT
 from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 import matplotlib.pyplot as plt 
-from plot_style import apply_style, patch_spectrum_plot, patch_axes_grid, panel_figsize, COLORS, SEQUENTIAL_CMAP
+from plot_style import apply_style, patch_spectrum_plot, patch_axes_grid, patch_twinx_grid, panel_figsize, COLORS, SEQUENTIAL_CMAP
 import numpy as np
 from sklearn.cluster import SpectralBiclustering
 from IPython.display import display, Markdown, HTML
@@ -24,6 +24,7 @@ import sys
 apply_style()
 patch_spectrum_plot()
 patch_axes_grid()
+patch_twinx_grid()
 
 
 logger = logging.getLogger(__name__)
@@ -294,6 +295,28 @@ def find_peaks(spe_test, profile="Gaussian", find_kw=None, vary_baseline=False, 
                                         no_fit=False,
                                         bound_centers_to_group=True,
                                         vary_baseline=vary_baseline), cand
+
+
+def relative_path(path, root):
+    """Path as shown in reports: relative to the data root (config_root), '/'-separated.
+
+    Anything that is not under ``root`` (or not a path) is returned unchanged.
+    """
+    if path is None or (isinstance(path, float) and np.isnan(path)):
+        return path
+    try:
+        return os.path.relpath(str(path), str(root)).replace("\\", "/") if os.path.isabs(str(path)) else path
+    except ValueError:  # different drive
+        return path
+
+
+def paths_relative_to_root(df, root, columns=("file_name", "background_file", "file")):
+    """Copy of ``df`` with the path columns relative to ``root``, for display only."""
+    shown = df.copy()
+    for col in columns:
+        if col in shown.columns:
+            shown[col] = shown[col].map(lambda p: relative_path(p, root))
+    return shown
 
 
 def plot_si_peak(spe_sil, spe_sil_calibrated, fitres= None, ax=None):
@@ -757,8 +780,41 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
     return ycal, srm_calibrated
 
 
-def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO, console_level=logging.NOTSET):
-    """Log to a file and to the output of the report; console_level limits only the report."""
+class RelativePathFilter(logging.Filter):
+    """Show absolute paths relative to the given roots (e.g. config_root, the output folder).
+
+    Used only on the report output; the log file keeps the full paths. A path outside all roots
+    is shortened to its last component so that no machine-specific folder shows in a report.
+    """
+    _ABS = re.compile(r"[A-Za-z]:[\\/](?:[^\\/\s'\",;:<>|]+[\\/])*([^\\/\s'\",;:<>|]+)")
+
+    def __init__(self, roots):
+        super().__init__()
+        variants = []
+        for root in roots:
+            if not root:
+                continue
+            root = str(root).rstrip("\\/")
+            variants += [root, root.replace("\\", "/"), root.replace("/", "\\")]
+        self.roots = sorted(set(variants), key=len, reverse=True)
+
+    def filter(self, record):
+        msg = record.getMessage()
+        for root in self.roots:
+            for sep in ("\\", "/"):
+                msg = msg.replace(root + sep, "")
+        msg = self._ABS.sub(lambda m: ".../" + m.group(1), msg)
+        record.msg, record.args = msg, ()
+        return True
+
+
+def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO, console_level=logging.NOTSET,
+                 roots=()):
+    """Log to a file and to the output of the report; console_level limits only the report.
+
+    Paths in the report output are shown relative to ``roots`` (and to the output folders of
+    ``log_dir``); the log file keeps the full paths.
+    """
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / log_file
 
@@ -778,6 +834,7 @@ def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO, console_l
     stream_handler = logging.StreamHandler(sys.stdout)
     stream_handler.setFormatter(formatter)
     stream_handler.setLevel(console_level)
+    stream_handler.addFilter(RelativePathFilter(list(roots) + [log_dir, log_dir.parent]))
 
     root.addHandler(file_handler)
     root.addHandler(stream_handler)

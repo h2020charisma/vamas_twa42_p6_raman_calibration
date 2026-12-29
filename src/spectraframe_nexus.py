@@ -40,7 +40,7 @@ interpolator = None
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent, f"spectranexus_{key}.log")
+logger = init_logging(Path(product["nb"]).parent, f"spectranexus_{key}.log", roots=[config_root])
 
 
 def _load_ycal_components(ycalmodels_dir, laser_wl, optical_path):

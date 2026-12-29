@@ -9,10 +9,10 @@ from IPython.display import display, HTML
 import os.path
 from pathlib import Path
 import matplotlib.pyplot as plt
-from plot_style import panel_figsize, COLORS
+from plot_style import panel_figsize, COLORS, xaxis_label, legend_below
 import pandas as pd
 from utils import (
-    toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible
+    toc, toc_anchor, relative_path, paths_relative_to_root, toc_entry, toc_link, toc_heading, toc_collapsible
     )
 import numpy as np
 
@@ -58,7 +58,7 @@ toc_heading(f"{len(df)} rows in the template, {not_found} with a file that is no
 if len(file_problems):
     display(HTML(file_problems.to_html(index=False)))
 if unlisted_files:
-    toc_collapsible("Files not in the template", pd.DataFrame({"file": unlisted_files}).to_html(index=False))
+    toc_collapsible("Files not in the template", pd.DataFrame({"file": [relative_path(f, config_root) for f in unlisted_files]}).to_html(index=False))
 
 if skip_files:
     toc_heading(f"Files not used: {skip_files}", "p")
@@ -88,7 +88,7 @@ grouped_df = df.groupby(groupby_cols, dropna=False)
 # figure out background files
 
 for group_keys, sample_data in grouped_df:
-    toc_collapsible(f"{sample_data.shape} {group_keys[0]} {group_keys[1]}", sample_data.to_html(index=False) + f"<p>{group_keys}</p>")    
+    toc_collapsible(f"{sample_data.shape} {group_keys[0]} {group_keys[1]}", paths_relative_to_root(sample_data, config_root).to_html(index=False) + f"<p>{group_keys}</p>")    
 
     try:
         _spe = sample_data.apply(load_spectrum_df, axis=1)
@@ -107,12 +107,9 @@ for group_keys, sample_data in grouped_df:
                 "" if row["overexposed"] == "NO" else "overexp")),
             axis=1)
         
-        ax.set_xlabel(f"{unicode_unit(x_unit)}")
+        ax.set_xlabel(xaxis_label(x_unit))
         ax.set_ylabel("Intensity / a.u.")
-        _h, _l = ax.get_legend_handles_labels()
-        if _h:  # legend below the plot, so the spectra keep the full width
-            ax.get_legend() and ax.get_legend().remove()
-            fig.legend(_h, _l, loc="outside lower center", ncol=3, fontsize=7)
+        legend_below(fig, [ax])  # below the plot, so the spectra keep the full width
         #plt.xlabel(f"Wavenumber ({unicode_unit(unit)})")
     except Exception as err:
         print(err)
@@ -132,7 +129,7 @@ for group_keys, sample_data in grouped_df:
                 "background_file"
             ] = background_only_file.iloc[0]
 
-            print(background_only_file.iloc[0])
+            print(relative_path(background_only_file.iloc[0], config_root))
     else:
         print("No rows found with 'BACKGROUND_ONLY'.")
 
@@ -170,7 +167,7 @@ for index, row in df_bkg_notsubtracted.iterrows():
     else:
         spe_bkg_nospikes = None
     if not os.path.isfile(row["file_name"]):
-        print("⚠️ File not found: {}".format(row["file_name"]))
+        print("⚠️ File not found: {}".format(relative_path(row["file_name"], config_root)))
         ax.title.set_text("⚠️ File not found: {}".format(os.path.basename(row["file_name"]))) 
         continue
     spe = load_spectrum(row["file_name"])
@@ -188,8 +185,8 @@ for index, row in df_bkg_notsubtracted.iterrows():
 
     new_row["spectrum"] = new_spe
     new_spe.plot(label="background subtracted", ax=ax, linestyle='--', linewidth=1.0, color=COLORS["calibrated"])
-    ax.set_xlabel(f"{unicode_unit(get_xunit(row['sample'], entry))}")
-    tax.legend(loc="upper right")
+    tax.set_xlabel(xaxis_label(get_xunit(row['sample'], entry)))
+    legend_below(fig, [ax, tax], ncol=4)
     new_row["background"] = "BACKGROUND_SUBTRACTED"
     new_rows.append(new_row)
     display(fig)
@@ -248,7 +245,8 @@ for (laser_wl, optical_path, sample), rows in df_repeats.groupby(["laser_wl", "o
         merged.plot(ax=axes[1], color=COLORS["reference"], linewidth=0.8, label='merged')
         for _ax in axes:
             _ax.set_ylabel("Intensity / a.u.")
-        axes[1].set_xlabel(f"{unicode_unit(get_xunit(sample, entry))}")
+        axes[1].set_xlabel(xaxis_label(get_xunit(sample, entry)))
+        legend_below(fig, list(axes), ncol=5)
         display(fig)
         plt.close(fig)
 

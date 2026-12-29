@@ -39,7 +39,7 @@ test_offset = 0
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent , f"spectracal_{key}.log")
+logger = init_logging(Path(product["nb"]).parent , f"spectracal_{key}.log", roots=[config_root])
 
 def get_calibration_boundaries(model_ne):
     model = model_ne.model

@@ -38,7 +38,7 @@ mode = None
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent , f"qmatch_{key}.log")
+logger = init_logging(Path(product["nb"]).parent , f"qmatch_{key}.log", roots=[config_root])
 
 def plot_pairs_stems(pairs, ax=None, color='C0', label=None):
     """

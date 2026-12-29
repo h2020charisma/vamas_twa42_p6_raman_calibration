@@ -34,7 +34,7 @@ interpolator = None
 fit_peaks = None
 # -
 
-logger = init_logging(Path(product["nb"]).parent , f"calibration_verify_{mode}.log")
+logger = init_logging(Path(product["nb"]).parent , f"calibration_verify_{mode}.log", roots=[config_root])
 _config = load_config(os.path.join(config_root, config_templates))
 warnings.filterwarnings('ignore')
 

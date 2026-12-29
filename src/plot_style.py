@@ -123,8 +123,11 @@ def _plot_spectrum_as_line(self, ax, *args, **kwargs):
     if has_err:
         ax.errorbar(self.x, self.y, xerr=x_err, yerr=y_err, **kwargs)
     else:
-        fmt = kwargs.pop("fmt", None) or "-"
-        ax.plot(self.x, self.y, fmt, **kwargs)
+        fmt = kwargs.pop("fmt", None)
+        if fmt:
+            ax.plot(self.x, self.y, fmt, **kwargs)
+        else:
+            ax.plot(self.x, self.y, **kwargs)
 
 
 def patch_spectrum_plot():
@@ -154,3 +157,60 @@ def patch_axes_grid():
 
     grid._house_style = True
     Axes.grid = grid
+
+
+def xaxis_label(unit):
+    """Axis label with quantity and unit from the config x-unit ('cm-1', 'nm', ...)."""
+    unit = (unit or "").strip()
+    if unit in ("cm-1", "cm^-1", "1/cm"):
+        return "Raman shift / cm⁻¹"
+    if unit == "nm":
+        return "Wavelength / nm"
+    return unit or ""
+
+
+def legend_below(fig, axes, ncol=3, fontsize=7):
+    """One legend under the plots for all ``axes``, so it never covers the data.
+
+    ``Spectrum.plot()`` adds an in-axes legend on every call; those are removed first.
+    """
+    handles, labels = [], []
+    for ax in axes:
+        h, l = ax.get_legend_handles_labels()
+        handles += h
+        labels += l
+        if ax.get_legend() is not None:
+            ax.get_legend().remove()
+    if handles:
+        fig.legend(handles, labels, loc="outside lower center", ncol=ncol, fontsize=fontsize)
+
+
+def patch_twinx_grid():
+    """A twin y-axis gets no grid of its own: with ``axes.grid`` on, its gridlines (other tick
+    positions) would be drawn over the main axis' grid and look like a doubled grid."""
+    from matplotlib.axes import Axes
+    if getattr(Axes.twinx, "_house_style", False):
+        return
+    _orig = Axes.twinx
+
+    def twinx(self, *args, **kwargs):
+        twin = _orig(self, *args, **kwargs)
+        twin.grid(False)
+        return twin
+
+    twinx._house_style = True
+    Axes.twinx = twinx
+
+
+def combined_legend(ax, ncol=3, fontsize=7):
+    """One legend below ``ax`` for the axis and its twin axes (``Spectrum.plot()`` adds one per axis)."""
+    handles, labels = [], []
+    for sibling in ax.get_shared_x_axes().get_siblings(ax):
+        h, l = sibling.get_legend_handles_labels()
+        handles += h
+        labels += l
+        if sibling.get_legend() is not None:
+            sibling.get_legend().remove()
+    if handles:
+        ax.legend(handles, labels, loc="upper center", bbox_to_anchor=(0.5, -0.22),
+                  ncol=ncol, fontsize=fontsize)

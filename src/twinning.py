@@ -49,7 +49,7 @@ validation_powers = None
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent, f"twinning_{mode}.log")
+logger = init_logging(Path(product["nb"]).parent, f"twinning_{mode}.log", roots=[config_root])
 if mode not in ("x", "xy"):
     raise ValueError(f"mode must be 'x' or 'xy', got {mode!r}")
 rrb = float(reference_band_ycal_cm1 if mode == "xy" else reference_band_cm1)

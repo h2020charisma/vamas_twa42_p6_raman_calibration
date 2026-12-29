@@ -42,7 +42,7 @@ curve_fit_degree = 2
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent, f"spectrares_{key}.log")
+logger = init_logging(Path(product["nb"]).parent, f"spectrares_{key}.log", roots=[config_root])
 
 
 def select_spectrum(op_data, tag, prefer_hdr=False):

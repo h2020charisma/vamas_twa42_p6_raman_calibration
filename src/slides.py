@@ -100,7 +100,7 @@ poster_affiliations = ""
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent, "slides.log")
+logger = init_logging(Path(product["nb"]).parent, "slides.log", roots=[config_root])
 
 if config_templates and config_root:
     # participants with a skip flag are loaded, but not calibrated

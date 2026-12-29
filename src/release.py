@@ -84,12 +84,12 @@ def make_release(
                     copy_status = "Unchanged"
                 else:
                     if dryrun:
-                        print(f"Copy {src_path} to {dest_path}")
+                        print(f"Copy {os.path.join(rel_root, file)} to the release folder")
                     else:
                         shutil.copy2(src_path, dest_path)
             else:
                 if dryrun:
-                    print(f"Copy {src_path} to {dest_path}")
+                    print(f"Copy {os.path.join(rel_root, file)} to the release folder")
                 else:
                     shutil.copy2(src_path, dest_path)
 

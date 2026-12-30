@@ -304,3 +304,24 @@ def test_each_sample_has_its_own_bands(role, panels):
     assert np.allclose(after[532], after[785])
     # every compared band is in a panel
     assert all(any(lo <= a and b <= hi for lo, hi in sample["ranges"]) for a, b in sample["areas"].values())
+
+
+def test_the_sample_panels_have_one_legend_below_them():
+    x = np.arange(300.0, 3372.0)
+    fig, axes = plt.subplots(1, 2, layout="constrained")
+    panels = [("PST", axes[0]), ("S0B", axes[1]), ("S0N", axes[1])]
+    right = {}
+    for _, ax in panels:
+        right[ax] = cp.plot_before_after_calibration(
+            ax, Spectrum(x=x, y=np.exp(-((x - 1000) / 5) ** 2)),
+            Spectrum(x=x, y=500 * np.exp(-((x - 1001) / 5) ** 2)), right=right.get(ax))
+    cp.label_sample_panels(fig, panels, "x-calibrated")
+    fig.canvas.draw()
+    assert [ax.get_title() for ax in axes] == ["PST", "S0B, S0N"]
+    assert len(fig.axes) == 4 and len(right[axes[1]].lines) == 2  # one right axis per panel
+    assert all(ax.get_legend() is None for ax in fig.axes)
+    legend, = fig.legends
+    assert [text.get_text() for text in legend.get_texts()] == ["original (left axis)", "x-calibrated (right axis)"]
+    assert legend.get_window_extent().y1 <= min(ax.get_tightbbox().y0 for ax in axes)
+    # the lines have the colors of the legend, also with two samples in one panel
+    assert {line.get_color() for ax in axes for line in ax.lines} == {cp.COLORS["measured"]}

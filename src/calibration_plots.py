@@ -12,6 +12,7 @@ import traceback
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+from matplotlib.lines import Line2D
 from ramanchada2.misc.plot_style import LIGHT_GRID, RAMAN_SHIFT_LABEL
 from ramanchada2.protocols.calibration.figures import plot_x_calibration
 
@@ -71,6 +72,40 @@ LASER_COMPARISON = {
                         reference=("1086 cm⁻¹", (1065, 1105)),
                         areas={"281 cm⁻¹": (260, 305), "712 cm⁻¹": (695, 730), "1749 cm⁻¹": (1735, 1765)}),
 }
+
+
+def plot_before_after_calibration(ax, before, after, right=None):
+    """A sample before (left intensity axis) and after the calibration (right axis), without a legend.
+
+    Returns the right axis. Pass it as ``right`` for the next sample in the same panel, so that the panel
+    has only one.
+    """
+    before.plot(ax=ax, color=COLORS["measured"])
+    if right is None:
+        right = ax.twinx()
+        right.grid(False)
+    after.plot(ax=right, color=COLORS["calibrated"], linestyle="--", linewidth=1)
+    ax.set_xlabel(RAMAN_SHIFT_LABEL)
+    return right
+
+
+def label_sample_panels(fig, panels, after):
+    """Sample tags as panel titles and one legend for the figure, below the panels.
+
+    Args:
+        fig: figure with constrained layout and the panels of plot_before_after_calibration
+        panels: list of (tag, axes); tags in the same axes are joined
+        after: what the dashed line is, e.g. "x-calibrated"
+    """
+    titles = {}
+    for tag, ax in panels:
+        titles.setdefault(ax, []).append(tag)
+    for ax, tags in titles.items():
+        ax.set_title(", ".join(tags), fontsize=9)
+    fig.legend(handles=[Line2D([], [], color=COLORS["measured"], label="original (left axis)"),
+                        Line2D([], [], color=COLORS["calibrated"], linestyle="--", linewidth=1,
+                               label=f"{after} (right axis)")],
+               loc="outside lower center", ncol=2)
 
 
 def _on_grid(spe, lo, hi):

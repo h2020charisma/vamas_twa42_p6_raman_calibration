@@ -678,7 +678,7 @@ def plot_spectra_heatmaps(y_original, y_calibrated, wavelength, ids, tag):
         vmin=vmin, vmax=vmax, cmap=SEQUENTIAL_CMAP
     )
     axes[1].set_title("Calibrated Spectra", fontsize=10)
-    axes[1].set_xlabel("Wavelength / nm")
+    axes[1].set_xlabel(f"Raman shift / {unicode_unit('cm-1')}")
     axes[1].set_ylabel("Spectrum ID")
     axes[1].set_yticks(yticks)
     axes[1].set_yticklabels(yticklabels, fontsize=label_fontsize)

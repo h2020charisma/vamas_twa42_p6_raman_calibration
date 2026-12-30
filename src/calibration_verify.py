@@ -5,7 +5,8 @@ import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 import ramanchada2.misc.constants as rc2const
 from ramanchada2.protocols.calibration.figures import plot_y_calibration
-from calibration_plots import (LASER_COMPARISON, corrected_sample, laser_band_areas, plot_laser_comparison,
+from calibration_plots import (LASER_COMPARISON, corrected_sample, label_sample_panels, laser_band_areas,
+                               plot_before_after_calibration, plot_laser_comparison,
                                plot_neon_calibration)
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, silicon_tags, find_peaks, plot_si_peak, load_config, unicode_unit,
@@ -168,6 +169,8 @@ for key in upstream["spectracal_*"].keys():
         for _tag in test_tags.split(","):
             if _tag not in [pst_tag, validation_tag, calcite_tag, si_tag]:
                 axes[_tag] = ax3
+        plotted = []
+        right_axes = {}  # panel: its right axis, shared by the silicon samples
         for tag, axis in axes.items():
             try:
                 bins = resample_bins
@@ -235,19 +238,9 @@ for key in upstream["spectracal_*"].keys():
                     df_calib["laser_wl"] = laser_wl
                     matched_peaks = df_calib if matched_peaks is None else pd.concat([matched_peaks, df_calib])
 
-                if plot_resampled:
-                    spe_resampled.plot(ax=axis, label=tag)   
-                    _ax_cal = axis.twinx()
-                    _ax_cal.grid(False)
-                    spe_cal_resampled.plot(ax=_ax_cal, label=f"{tag} {mode}-calibrated", linestyle='--', linewidth=1, color=COLORS["calibrated"])
-                    axis.set_xlabel('Raman shift / cm⁻¹')
-                else:
-                    spe.plot(ax=axis, label=tag)
-                    _ax_cal = axis.twinx()
-                    _ax_cal.grid(False)
-                    spe_calibrated.plot(ax=_ax_cal, label=f"{tag} {mode}-calibrated", color=COLORS["calibrated"],
-                                        linestyle='--', linewidth=1)
-                    axis.set_xlabel('Raman shift / cm⁻¹')
+                before_after = (spe_resampled, spe_cal_resampled) if plot_resampled else (spe, spe_calibrated)
+                right_axes[axis] = plot_before_after_calibration(axis, *before_after, right=right_axes.get(axis))
+                plotted.append((tag, axis))
 
                 spe_cal_resampled = spe_cal_resampled.normalize(
                     strategy=strategy)
@@ -256,7 +249,7 @@ for key in upstream["spectracal_*"].keys():
                     laser_spectra.setdefault(tag, []).append((laser_wl, spe_xcalibrated, spe_calibrated))
 
                 if tag not in original:
-                    original[tag] = {"y": [], "id": []}
+                    original[tag] = {"y": [], "id": [], "x": spe_resampled.x}
                 original[tag]["y"].append(spe_resampled.y)
                 original[tag]["id"].append(_id)
                 if tag not in calibrated:
@@ -265,6 +258,7 @@ for key in upstream["spectracal_*"].keys():
                 calibrated[tag]["id"].append(_id)
             except Exception:
                 traceback.print_exc()
+        label_sample_panels(fig, plotted, f"{mode}-calibrated")
 
 # assignment/monotonic matchers name the column "distance" (singular)
 if matched_peaks is not None and "distances" not in matched_peaks.columns and "distance" in matched_peaks.columns:
@@ -431,7 +425,7 @@ for tag in original:
             if i % ncols == 0:
                 ax.set_ylabel("Intensity / a.u.")
             if i >= (nrows - 1) * ncols:
-                ax.set_xlabel(f"{unicode_unit('cm-1')}")
+                ax.set_xlabel(f"Raman shift / {unicode_unit('cm-1')}")
 
         # Hide any unused axes
         for j in range(i + 1, len(axes)):

@@ -185,7 +185,7 @@ uv run ploomber build -e pipeline.twinning.yaml
 uv run ploomber build -e pipeline.twinning.yaml --partially twinning_xy --skip-upstream
 ```
 
-Outputs land under `config_output/twinning/xy/` and `config_output/twinning/x/`: the report, `twinning_results` `.csv`/`.xlsx` (slopes, CF, Q_HI, PASS/FAIL/not_twinable/skipped/error + reasons), the figures and the harmonized spectra (`.h5`).
+Outputs land under `twinning/xy/` and `twinning/x/` in the folder of the calibration settings, `config_output/processed_{fit_ne_peaks}_{match_mode}_{interpolator}/`: the report, `twinning_results` `.csv`/`.xlsx` (slopes, CF, Q_HI, PASS/FAIL/not_twinable/skipped/error + reasons), the figures and the harmonized spectra (`.h5`).
 
 ### Step 2: Run pipeline
 

@@ -12,7 +12,7 @@ laser-power regression, CF = S_RIR / S_RIT) with:
   power they were normalized to (section 6.3), instead of the twinned
   instrument's own power,
 - the Formula 4 quality factor Q_HI per power pair and its mean (section 6.5),
-- the corrected-points verification overlay (section 6.5(a)).
+- the corrected-points verification overlay (section 6.5(a)), drawn by twinning_plots.
 
 CWA 18134 §6 requires both instruments to be x- and y-calibrated (CWA 18133)
 first; prepare_key_groups() does so with the models and the code of the
@@ -20,16 +20,21 @@ calibration pipeline (utils.calibrate_sample). The CF alone is a single scalar a
 cannot compensate a wavenumber-dependent difference in spectral response.
 """
 
+import contextlib
 import functools
+import io
 import logging
+import os.path
+from collections import Counter
 
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.protocols.twinning import TwinningComponent
+from ramanchada2.spectrum import Spectrum
 from sklearn.linear_model import LinearRegression
 
+from twinning_plots import NORMALIZED_MW, plot_evaluation
 from utils import (calibrate_sample, get_config_intensity_units, get_config_units,
                    intensity_to_counts, load_calibration_model, load_spectrum_df,
                    load_ycalibration_models, numeric_column, parse_numeric_value, power_level, same_power,
@@ -55,6 +60,9 @@ TWINNING_GROUPING_COLS = [
 # column: the laser power is in % instead of mW ("relative_laser_power" in the configuration)
 RELATIVE_POWER = "laser_power_relative"
 
+# column: the x-calibrated spectrum before the baseline removal, only for the figure
+BEFORE_BASELINE = "spectrum_before_baseline"
+
 CWA_MIN_POWERS = 5  # CWA 18134 section 6.2; fewer are possible with min_powers, and noted
 
 # prepare_key_groups group statuses
@@ -74,10 +82,9 @@ STATUS_CALIBRATION_FAILED = "calibration_failed"
 PEAK_PROMINENCE_MAD = 10
 
 
-# Laser power that peak_intensity refers to after the section 6.3 normalization.
-# Equals laser_power_mW for the reference and the paired reference power for the
-# twinned instrument; laser_power_mW itself always stays the measured value.
-NORMALIZED_MW = "laser_power_mW_normalized"
+# A Raman spectrum has hundreds of points. Fewer are read from the map files of some instruments,
+# which have a table with one row per spectrum.
+MIN_POINTS = 50
 
 
 class NotTwinable(Exception):
@@ -146,6 +153,22 @@ def _not_overexposed(df):
     return df["overexposed"].isna() | (df["overexposed"] == "NO")
 
 
+def _log_unreadable(raw, spectra, failed, key):
+    """One line per participant: which files are not used, and whether a laser power is lost with them."""
+    if not failed:
+        return
+    level = raw["optical_path"].astype(str) + " " + power_level(raw).astype(str)
+    lost = sorted(set(level.loc[list(failed)]) - set(level.loc[list(spectra)]))
+    # without the numbers, which differ between the files
+    reasons = "; ".join(f"{n} × {reason}" for reason, n in Counter(failed.values()).most_common(3))
+    first = raw.loc[next(iter(failed)), "file_name"]
+    text = f"{key}: {len(failed)} of {len(raw)} files are not used ({reasons}), the first one is {first}. "
+    if lost:
+        logger.warning(text + f"No spectrum at the laser power(s) {', '.join(lost)}")
+    else:
+        logger.info(text + "Other spectra at the same laser powers are used")
+
+
 def add_spectra_without_background(rows, kept, cfg, key):
     """Use the spectra as measured at the laser powers that have none with subtracted background.
 
@@ -157,16 +180,22 @@ def add_spectra_without_background(rows, kept, cfg, key):
     if raw.empty:
         return kept
     raw = raw.loc[~power_level(raw).isin(power_level(kept))]
-    spectra = {}
+    spectra, failed = {}, {}
     for index, row in raw.iterrows():
+        if not os.path.isfile(row["file_name"]):
+            failed[index] = "file not found"
+            continue
         try:
             spe = load_spectrum_df(row)
         except Exception as err:
-            logger.warning(f"{row['file_name']}: {err}")
+            failed[index] = str(err)
             continue
-        if spe is not None:
-            spe.y = spe.y - np.min(spe.y)
-            spectra[index] = spe
+        if len(spe.x) < MIN_POINTS:
+            failed[index] = f"less than {MIN_POINTS} points, not a single spectrum"
+            continue
+        spe.y = spe.y - np.min(spe.y)
+        spectra[index] = spe
+    _log_unreadable(raw, spectra, failed, key)
     if not spectra:
         return kept
     raw = raw.loc[list(spectra)].assign(spectrum=list(spectra.values()))
@@ -371,11 +400,13 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
             ycalmodel = ycalmodels[0]
 
         failed = 0
-        calibrated = []
+        calibrated, before_baseline = [], []
         for spe in kept["spectrum"]:
             try:
-                calibrated.append(calibrate_sample(
-                    trim_sample(spe, tips_tag, boundaries, silicon=silicon_tags(cfg)), calmodel, ycalmodel, spe_units)[-1])
+                trimmed = trim_sample(spe, tips_tag, boundaries, silicon=silicon_tags(cfg))
+                raw = calmodel.apply_calibration_x(trimmed, spe_units=spe_units)
+                calibrated.append(calibrate_sample(trimmed, calmodel, ycalmodel, spe_units)[-1])
+                before_baseline.append(raw)
             except Exception:
                 calibrated.append(None)
                 failed += 1
@@ -386,7 +417,7 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         if failed:
             log.warning(f"{entry_id}: calibration failed for {failed} {tips_tag} spectra, dropping them")
             kept = kept.loc[[spe is not None for spe in calibrated]]
-        kept = kept.assign(spectrum=[spe for spe in calibrated if spe is not None],
+        kept = kept.assign(spectrum=[spe for spe in calibrated if spe is not None], **{BEFORE_BASELINE: before_baseline},
                            ycal_certificate=None if ycalmodel is None else ycalmodel.ref.id)
 
         frame, reason = build_twin_spectra_frame(kept, key, cfg)
@@ -430,8 +461,7 @@ class QhiTwinningComponent(TwinningComponent):
       scales CF by LP_T / LP_R whenever the two lasers differ,
     - failed 144 cm-1 peak fits are dropped before the regressions,
     - compute_qhi() applies Formula 4 per power pair against the reference area,
-    - _plot() adds the corrected-points overlay of section 6.5(a) that the
-      parent left commented out.
+    - plot() shows the figures of CWA 18134 instead of those of the parent.
     """
 
     def __init__(
@@ -580,12 +610,15 @@ class QhiTwinningComponent(TwinningComponent):
         if boundaries is None:
             boundaries = (self.reference_band_nm - 50, self.reference_band_nm + 50)
         low, high = boundaries
+        messages = io.StringIO()  # the parent prints why a fit failed, also if a repeated one succeeds
         for margin, coeff in ((0, prominence_coeff), (5, prominence_coeff), (10, prominence_coeff),
                               (0, prominence_coeff / 2)):
-            intensity, position, fit = super().calc_peak_intensity(
-                spe * (1 / scale), boundaries=(low + margin, high - margin), prominence_coeff=coeff, **kwargs)
+            with contextlib.redirect_stdout(messages):
+                intensity, position, fit = super().calc_peak_intensity(
+                    spe * (1 / scale), boundaries=(low + margin, high - margin), prominence_coeff=coeff, **kwargs)
             if intensity is not None:
                 return intensity * scale, position, fit
+        logger.debug(messages.getvalue().strip())
         return None, None, None
 
     def laser_power_regression(self, df, boundaries=None, no_fit=False, source="spectrum"):
@@ -601,6 +634,9 @@ class QhiTwinningComponent(TwinningComponent):
             peak_intensity, peak_position, _ = self.calc_peak_intensity(
                 row[source], boundaries=boundaries, no_fit=no_fit
             )
+            if peak_intensity is None:
+                logger.warning(f"{row['device_id']}: no fit of the {self.reference_band_nm:g} cm⁻¹ band at "
+                               f"{row['laser_power_mW']:g} mW, this laser power is not used")
             df.at[index, "peak_intensity"] = peak_intensity
             df.at[index, "peak_position"] = peak_position
         fit_df = df.dropna(subset=["peak_intensity"])
@@ -656,7 +692,9 @@ class QhiTwinningComponent(TwinningComponent):
     def summary_fields(self):
         """Regression/CF/Q_HI scalars for the twinning results table."""
         return {
-            "n_powers_fit": len(self.paired_powers),
+            # without those where the fit of the band failed
+            "n_powers_fit": int(min(self.reference["peak_intensity"].notna().sum(),
+                                    self.twinned["peak_intensity"].notna().sum())),
             "paired_powers": ";".join(str(p) for p in self.paired_powers),
             "unpaired_ref_powers": ";".join(str(p) for p in self.unpaired_ref_powers),
             "unpaired_twin_powers": ";".join(str(p) for p in self.unpaired_twin_powers),
@@ -779,83 +817,20 @@ class QhiTwinningComponent(TwinningComponent):
         table["Q_HI"] = 1.0 - (table["A_ref"] - table["A_twinned_harmonized"]).abs() / table["A_ref"]
         return table, twin, ref
 
-    def _plot(self, ax, **kwargs):
-        """Parent 2-panel evaluation figure plus the section 6.5(a) overlay.
+    def plot(self):
+        """Laser power regression, corrected intensities (section 6.5(a)) and Q_HI, see twinning_plots."""
+        return plot_evaluation(self)
 
-        Same as TwinningComponent._plot with the corrected-points series
-        un-commented: RRB intensity of the twinned instrument times CF must lie
-        on the reference regression line. The twinned intensities are drawn at
-        the laser power they were normalized to.
-        """
-        A = self.reference
-        B = self.twinned
-        regression_A = self.linreg_reference
-        regression_B = self.linreg_twinned
-        ax[0].plot(
-            A[NORMALIZED_MW], A["peak_intensity"], "o", label=A["device_id"].unique()
-        )
 
-        A_pred = A[NORMALIZED_MW] * regression_A[1] + regression_A[0]
-        ax[0].plot(
-            A[NORMALIZED_MW],
-            A_pred,
-            "-",
-            label="{:.2e} * LP + {:.2e}".format(regression_A[1], regression_A[0]),
-        )
-
-        ax[0].plot(
-            B[NORMALIZED_MW], B["peak_intensity"], "+", label=B["device_id"].unique()
-        )
-
-        # section 6.5(a): RRB_RIT x CF vs the RI_R regression line
-        ax[0].plot(
-            B[NORMALIZED_MW],
-            B["peak_intensity"] * self.correction_factor,
-            "+",
-            label="{} corrected".format(B["device_id"].unique()),
-        )
-
-        B_pred = B[NORMALIZED_MW] * regression_B[1] + regression_B[0]
-        ax[0].plot(
-            B[NORMALIZED_MW],
-            B_pred,
-            "-",
-            label="{:.2e} * LP + {:.2e}".format(regression_B[1], regression_B[0]),
-        )
-
-        ax[0].set_ylabel(
-            f"Peak intensity of the (fitted) peak @ {self.reference_band_nm:g} cm⁻¹")
-        ax[0].set_xlabel("laser power, mW (twinned: normalized to the reference)")
-        ax[0].legend()
-        bar_width = 0.2  # Adjust this value to control the width of the groups
-        bar_positions = np.arange(len(A["laser_power_percent"].values))
-        ax[1].bar(
-            bar_positions - bar_width,
-            A["area"],
-            width=bar_width,
-            label=str(A["device_id"].unique()),
-        )
-        bar_positions = np.arange(len(B["laser_power_percent"].values))
-        ax[1].bar(
-            bar_positions,
-            B["area"],
-            width=bar_width,
-            label=str(B["device_id"].unique()),
-        )
-        ax[1].bar(
-            bar_positions + bar_width,
-            B["area_harmonized"],
-            width=bar_width,
-            label="{} harmonized CF={:.2e}".format(
-                B["device_id"].unique(), self.correction_factor
-            ),
-        )
-        ax[1].set_ylabel("spectrum area")
-        ax[1].set_xlabel("laser power, %")
-        # Set the x-axis positions and labels
-        ax[1].set_xticks(bar_positions, B["laser_power_percent"])
-        ax[1].legend()
-        plt.tight_layout()
+def average_before_baseline(frame, averaged):
+    """Mean of the replicates before the baseline removal, for each row of the averaged frame."""
+    spectra = []
+    for _, row in averaged.iterrows():
+        replicates = frame.loc[(frame["laser_power_percent"] == row["laser_power_percent"])
+                               & (frame["time_ms"] == row["time_ms"]), BEFORE_BASELINE]
+        x = replicates.iloc[0].x
+        spectra.append(Spectrum(x=x, y=np.mean([np.interp(x, spe.x, spe.y) for spe in replicates], axis=0)))
+    return spectra
 
 
 def _average_keep_mw(frame, grouping_cols=TWINNING_GROUPING_COLS):

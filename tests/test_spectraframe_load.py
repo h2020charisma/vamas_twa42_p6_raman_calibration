@@ -219,3 +219,11 @@ def test_the_neon_settings_apply_to_another_neon_tag():
     assert [utils.get_boundaries("Discharge", op, config) for op in ("OP1", "OP2", "OP3")] == [[400, 1800], [500, 1500], [1, 2]]
     assert utils.with_neon_tag(entry, "Neon")["units"] == entry["units"] and "discharge" not in entry["units"]
     assert utils.get_boundaries("Discharge", "OP1", utils.with_neon_tag({}, "Discharge")) is None
+
+
+def test_witec_export_is_read(tmp_path):
+    path = tmp_path / "Scan (Total Average).txt"
+    path.write_text("//Exported ASCII-File\n[Header]\nFileName = C:\\a b\\c.wip\nSizeX = 1\n\n[Data]\n"
+                    "X-Axis\tScan (Total Average)\nrel. 1/cm\tCCD cts\n-3.1E+02\t 7.2E+02\n1.0E+02\t 7.3E+02\n")
+    spe = utils.load_spectrum(str(path))
+    np.testing.assert_allclose([spe.x, spe.y], [[-310, 100], [720, 730]])

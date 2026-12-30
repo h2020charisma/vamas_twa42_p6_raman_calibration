@@ -16,6 +16,12 @@ calibration settings, and a shared publication-style figure setup.
   - Spectra are x-calibrated and y-calibrated with the code of `calibration_verify`, and the
     correction factor is applied to other samples.
   - Twinning with incomplete TiPS data; failed TiO2 peak fits are repeated.
+  - Results in the folder of the calibration settings,
+    `processed_{fit_ne_peaks}_{match_mode}_{interpolator}/twinning/{xy,x}/`.
+  - Figures after CWA 18134 Figures 7 and 8 (`twinning_plots.py`): spectra before and after the
+    baseline removal, before and after the CF, power regression lines with the verification.
+  - Files that can not be used (maps, missing files) are named in one line per participant, with a
+    warning only if no spectrum is left at a laser power. ASCII exports of WITec are read.
   - Tests: `tests/test_twinning.py`, `tests/test_twinning_stage.py`.
 - **Participants status table** (`participants_status.py`, `status_utils.py`): what is needed
   for calibration and for twinning, skip flags, and reuse of intensity standards.

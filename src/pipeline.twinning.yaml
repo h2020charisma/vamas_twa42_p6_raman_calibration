@@ -68,16 +68,17 @@ tasks:
   # reference participant: fit the TiO2 RRB vs laser power, CF = slope_R/slope_T
   # (Formula 3), Q_HI per power pair + mean (Formula 4), plots, harmonized h5.
   # "xy" applies the y-calibration CWA 18134 section 6 requires; "x" omits it, for
-  # comparison (same modes as calibration_verify in pipeline.yaml).
+  # comparison (same modes as calibration_verify in pipeline.yaml). The results depend on
+  # the calibration, so they are in the folder of its settings.
   - source: twinning.py
     name: "twinning_[[mode]]"
     upstream: ["spectraframe_*", "spectracal_*", "spectracaly_*"]
     product:
-      nb: "{{config_output}}/twinning/[[mode]]/twinning.{{report_format}}"
-      results: "{{config_output}}/twinning/[[mode]]/twinning_results.csv"
-      results_xlsx: "{{config_output}}/twinning/[[mode]]/twinning_results.xlsx"
-      plots: "{{config_output}}/twinning/[[mode]]/plots"
-      h5: "{{config_output}}/twinning/[[mode]]/twinning_harmonized.h5"
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/twinning.{{report_format}}"
+      results: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/twinning_results.csv"
+      results_xlsx: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/twinning_results.xlsx"
+      plots: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/plots"
+      h5: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/twinning_harmonized.h5"
     params:
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"

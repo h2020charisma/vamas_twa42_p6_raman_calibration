@@ -137,7 +137,8 @@ def test_fresh_run_twins_the_pair_and_writes_every_product(run_stage):
     (row,) = pd.read_csv(product["results"]).to_dict("records")
     assert row["verdict"] == "PASS", row["reason"]
     assert row["CF"] == pytest.approx(TARGET_CF, abs=0.02)
-    assert len(list(Path(product["plots"]).glob("*.png"))) == 2
+    assert sorted(p.stem.rsplit("_", 1)[1] for p in Path(product["plots"]).glob("*.png")) == [
+        "baseline", "evaluation", "spectra"]
     assert len(pd.read_hdf(product["h5"], key="twinned_harmonized")) == len(POWERS)
 
 
@@ -190,6 +191,43 @@ def test_four_powers_without_background_are_twinned_with_a_note(run_stage, tmp_p
     assert "only 4 laser powers" in row["notes"] and "twinned: background not subtracted" in row["notes"]
 
 
+def test_files_that_are_not_one_spectrum(tmp_path, caplog):
+    """Maps and missing files are named in one line; a warning only if a laser power is lost."""
+    x = np.arange(100.0, 2000.0, 2.0)
+    np.savetxt(tmp_path / "average.txt", np.column_stack([x, x]))
+    np.savetxt(tmp_path / "map.txt", np.column_stack([x, x])[:20])
+    rows = pd.DataFrame({"file_name": [str(tmp_path / n) for n in ("average.txt", "map.txt", "none.txt")],
+                         "sample": "TiPS_Ti", "background": "UNKNOWN", "overexposed": "NO", "optical_path": "OP1",
+                         "laser_power_percent": [10.0, 10.0, 10.0], "laser_power_mW": 1.0})
+    with caplog.at_level("INFO"):
+        kept = twinning_utils.add_spectra_without_background(rows, rows[:0], {}, "P")
+        assert len(kept) == 1
+        assert [r.levelname for r in caplog.records] == ["INFO"]
+        assert "2 of 3 files" in caplog.text and "file not found" in caplog.text
+        caplog.clear()
+        rows.loc[2, "laser_power_percent"] = 50.0
+        twinning_utils.add_spectra_without_background(rows, rows[:0], {}, "P")
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+
+
+def test_figures_do_not_warn(run_stage, tmp_path):
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        product = run_stage(POWERS, mode="xy", sample_tags=["PST"])
+    (row,) = pd.read_csv(product["results"]).to_dict("records")
+    assert row["verdict"] == "PASS", row["reason"]
+    assert any(p.stem.endswith("_PST") for p in Path(product["plots"]).glob("*.png"))
+
+
+def test_results_are_in_the_folder_of_the_calibration_settings():
+    tasks = {t["name"]: t for t in yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["tasks"]}
+    calibration = tasks["spectracal_[[key]]"]["product"]["calmodels"].split("/[[key]]")[0]
+    for path in tasks["twinning_[[mode]]"]["product"].values():
+        assert path.startswith(f"{calibration}/twinning/[[mode]]/")
+
+
 def test_validation_with_different_powers(run_stage):
     """CWA §6.5: here 40 % of the reference is compared with 10 % of the twinned instrument."""
     product = run_stage([5.0, 10.0, 25.0, 50.0, 90.0], validation_powers=[40.0, 10.0], min_powers=4)
@@ -211,14 +249,14 @@ def test_figures_are_embedded_in_the_report(run_stage, monkeypatch):
     shown = []
     monkeypatch.setattr(IPython.display, "display", lambda *objs, **kw: shown.extend(objs))
     run_stage(POWERS)
-    assert sum(isinstance(obj, IPython.display.Image) for obj in shown) == 2
+    assert sum(isinstance(obj, IPython.display.Image) for obj in shown) == 3
 
 
 def test_unexpected_error_is_not_reported_as_a_property_of_the_data(run_stage, monkeypatch):
     def boom(self, *args, **kwargs):
         raise RuntimeError("plotting broke")
 
-    monkeypatch.setattr(twinning_utils.QhiTwinningComponent, "_plot", boom)
+    monkeypatch.setattr(twinning_utils.QhiTwinningComponent, "plot", boom)
     product = run_stage(POWERS)
     (row,) = pd.read_csv(product["results"]).to_dict("records")
     assert row["verdict"] == "error"

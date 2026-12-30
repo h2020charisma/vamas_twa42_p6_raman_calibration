@@ -16,16 +16,17 @@ Runs in two modes, like calibration_verify.py:
 """
 import os.path
 import traceback
+import warnings
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import pandas as pd
-from IPython.display import Image, display
+from IPython.display import Image, Markdown, display
 from ramanchada2.protocols.spectraframe import SpectraFrame
 
 from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
-                            TWINNING_GROUPING_COLS, prepare_key_groups)
-from plot_style import panel_figsize, COLORS
+                            TWINNING_GROUPING_COLS, average_before_baseline, prepare_key_groups)
+from twinning_plots import plot_baseline, plot_harmonization
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
 # + tags=["parameters"]
@@ -49,6 +50,8 @@ validation_powers = None
 # -
 
 
+# the spectra are objects, pandas can only pickle them
+warnings.filterwarnings("ignore", category=pd.errors.PerformanceWarning)
 logger = init_logging(Path(product["nb"]).parent, f"twinning_{mode}.log", roots=[config_root])
 if mode not in ("x", "xy"):
     raise ValueError(f"mode must be 'x' or 'xy', got {mode!r}")
@@ -124,33 +127,24 @@ def save_and_show(fig, filename):
     display(Image(filename=path))
 
 
-def plot_pair(cmp, stem):
-    """Save the 2-panel regression/area evaluation and the spectra overlay figure."""
-    ax = cmp.plot()
-    save_and_show(ax[0].figure, f"{stem}_evaluation.png")
+def plot_pair(cmp, stem, frame_ref, frame_twin):
+    """The figures of CWA 18134 for one pair, with the numbers of the figures they follow."""
+    reference, twinned = cmp.reference, cmp.twinned
+    show_figure(plot_baseline(reference, twinned, average_before_baseline(frame_ref, reference),
+                              average_before_baseline(frame_twin, twinned), corrected=mode == "xy"),
+                f"{stem}_baseline.png",
+                "Spectra before and after the baseline removal (as CWA 18134 Figure 7), those of RI_T normalized to "
+                "the laser power and integration time of RI_R. A baseline that remains is counted in the areas of Q_HI.")
+    show_figure(plot_harmonization(reference, twinned, cmp.correction_factor), f"{stem}_spectra.png",
+                "Spectra before and after applying the CF (as CWA 18134 Figure 8 a, b); lower row: the marked range.")
+    show_figure(cmp.plot()[0].figure, f"{stem}_evaluation.png",
+                "Laser power regression lines (as CWA 18134 Figure 8 c) and verification (section 6.5): "
+                "intensities of RI_T multiplied by the CF on the line of RI_R, and Q_HI.")
 
-    # section 6.5(b): twinned spectra x CF coincide with the reference per power
-    plot_spectra(cmp.reference, cmp.twinned, cmp.correction_factor, f"{stem}_spectra.png")
 
-
-def plot_spectra(reference, twinned, cf, filename, title=""):
-    """Normalized spectra before and after the CF, reference in black."""
-    fig, (ax_pre, ax_post) = plt.subplots(1, 2, figsize=panel_figsize(2, width=5.2), sharex=True, sharey=True, layout="constrained")
-    ax_pre.set_title(f"{title} normalized, pre-CF".strip())
-    ax_post.set_title(f"{title} harmonized (CF = {cf:.4g})".strip())
-    if reference is not None:
-        for i, (_, row) in enumerate(reference.iterrows()):
-            label = "reference" if i == 0 else "_nolegend_"
-            row["spe_processed"].plot(ax=ax_pre, color=COLORS["reference"], label=label)
-            row["spe_processed"].plot(ax=ax_post, color=COLORS["reference"], label=label)
-    for _, row in twinned.iterrows():
-        label = f"{row['laser_power_percent']}%"
-        row["spe_processed"].plot(ax=ax_pre, linestyle="--", label=label)
-        row["spectrum_harmonized"].plot(ax=ax_post, linestyle="--", label=label)
-    ax_post.legend(title="Laser power")
-    ax_pre.set_xlabel("Raman shift / cm⁻¹")
-    ax_post.set_xlabel("Raman shift / cm⁻¹")
+def show_figure(fig, filename, caption):
     save_and_show(fig, filename)
+    display(Markdown(caption))
 
 
 def harmonize_samples(cmp, pair, stem):
@@ -164,7 +158,8 @@ def harmonize_samples(cmp, pair, stem):
         table, twinned, reference = cmp.harmonize_sample(frame_twin, frame_ref)
         sample_rows.append(table.assign(**pair)[[*pair, *table.columns]])
         sample_frames.append(twinned.assign(**pair))
-        plot_spectra(reference, twinned, cmp.correction_factor, f"{stem}_{tag}.png", title=tag)
+        show_figure(plot_harmonization(reference, twinned, cmp.correction_factor, tag), f"{stem}_{tag}.png",
+                    f"{tag} before and after applying the CF of {tips_sample_tag} (CWA 18134 section 7).")
         display(sample_rows[-1])
 
 
@@ -226,9 +221,8 @@ def run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin
         f"{stem}: CF={cmp.correction_factor:.4g} "
         f"Q_HI_mean={row['Q_HI_mean']:.3f} verdict={row['verdict']}",
         (f"{row['notes']}. " if row["notes"] else "")
-        + "evaluation: RRB vs laser power regressions (+ CF-corrected overlay); "
-        f"see plots/{stem}_evaluation.png and plots/{stem}_spectra.png")
-    plot_pair(cmp, stem)
+        + f"Figures: plots/{stem}_baseline.png, plots/{stem}_spectra.png and plots/{stem}_evaluation.png")
+    plot_pair(cmp, stem, fit_r, fit_t)
     display(qhi)
 
     harmonized_frames.append(cmp.twinned.assign(**pair))

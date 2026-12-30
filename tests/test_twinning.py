@@ -36,6 +36,7 @@ import ramanchada2
 from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.spectrum import Spectrum
 
+import twinning_plots  # noqa: E402
 from twinning_utils import (  # noqa: E402
     TWINNING_GROUPING_COLS,
     NotEnoughPowers,
@@ -132,8 +133,9 @@ def _assert_cf_and_qhi(cmp, n_pairs=5):
 
 def _assert_corrected_overlay(cmp):
     """CWA §6.5(a): the plot must show RRB intensity * CF vs the reference regression."""
-    ax = cmp.plot()  # 2-panel: regressions + area bars
-    assert ax is not None and len(ax) == 2, "plot() must return the 2-panel axes"
+    axes = cmp.plot()  # regression lines, corrected intensities, Q_HI
+    assert len(axes) == 3
+    ax = axes[1:]
     expected = np.asarray(cmp.twinned["peak_intensity"], dtype=float) * cmp.correction_factor
     found = False
     for ln in ax[0].get_lines():
@@ -263,13 +265,34 @@ def test_corrected_points_lie_on_the_reference_line():
         dict(slope=1.0, powers=POWERS, mW_values=ref_mw),
         dict(slope=1.0 / TARGET_CF, powers=POWERS, mW_values=[mw * 0.5 for mw in ref_mw]),
     )
-    ax = cmp.plot()
+    ax = cmp.plot()[1:]
     line = next(ln for ln in ax[0].get_lines() if "corrected" in str(ln.get_label()))
     intercept, slope = cmp.linreg_reference
     x, y = (np.asarray(v, dtype=float) for v in (line.get_xdata(), line.get_ydata()))
     assert np.allclose(y, intercept + slope * x, rtol=0.02)
     assert "mW" in ax[0].get_xlabel()
     matplotlib.pyplot.close("all")
+
+
+def test_figure_of_the_spectra_has_the_enlarged_range_and_ends_with_equal_spectra():
+    """CWA 18134 Figure 8: RI_R solid, RI_T dashed, in the same color for each laser power."""
+    cmp = run_pair(dict(slope=1.0, powers=POWERS), dict(slope=1.0 / TARGET_CF, powers=POWERS))
+    fig = twinning_plots.plot_harmonization(cmp.reference, cmp.twinned, cmp.correction_factor)
+    before, after, zoom_before, zoom_after = fig.axes
+    assert zoom_before.get_xlim() == zoom_after.get_xlim() == twinning_plots.ZOOM
+    for ax, equal in ((before, False), (after, True)):
+        solid, dashed = ([ln for ln in ax.lines if ln.get_linestyle() == style] for style in ("-", "--"))
+        assert len(solid) == len(dashed) == len(POWERS)
+        assert [ln.get_color() for ln in solid] == [ln.get_color() for ln in dashed]
+        band = [ln.get_ydata().max() for ln in (solid[-1], dashed[-1])]
+        assert np.isclose(*band, rtol=0.05) == equal
+    matplotlib.pyplot.close(fig)
+
+
+@pytest.mark.parametrize("line, text", [((-436.2, 3118.6), "y = 3119·LP − 436"), ((0.5, 0.0355), "y = 0.0355·LP + 0.5"),
+                                        ((0, 2.5e6), "y = 2.50·10$^{6}$·LP + 0")])
+def test_equation_of_the_regression_line(line, text):
+    assert twinning_plots.equation(*line) == text
 
 
 def test_unpaired_powers_are_reported():

@@ -5,6 +5,7 @@ import inspect
 import os.path
 import json
 import pickle
+from pathlib import Path
 from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 import matplotlib.pyplot as plt 
 from plot_style import apply_style, patch_axes_grid, patch_twinx_grid, panel_figsize, COLORS, SEQUENTIAL_CMAP
@@ -44,8 +45,57 @@ def get_enabled(key, _config):
         return True
 
 
+def read_witec_spectrum(data_file):
+    """
+    Read WITec ASCII spectrum export.
+    """
+
+    lines = Path(data_file).read_text(
+        encoding="utf-8",
+        errors="ignore"
+    ).splitlines()
+
+    start = None
+
+    for i, line in enumerate(lines):
+        if line.strip() == "[Data]":
+            start = i + 3
+            break
+
+    if start is None:
+        raise ValueError(
+            f"No [Data] section in {data_file}"
+        )
+
+    x = []
+    y = []
+
+    for line in lines[start:]:
+
+        parts = line.split()
+
+        if len(parts) >= 2:
+
+            try:
+                x.append(float(parts[0]))
+                y.append(float(parts[1]))
+
+            except ValueError:
+                pass
+
+    return np.asarray(x), np.asarray(y)
+
+
 def load_spectrum(fname):
-    """Spectrum of a file, read by ramanchada2 (it finds the columns of ENLIGHTEN files since #258)."""
+    """Spectrum of a file, read by ramanchada2 (it finds the columns of ENLIGHTEN files since #258).
+
+    Except the ASCII export of WITec, which ramanchada2 can not read because of its header.
+    """
+    if str(fname).lower().endswith(".txt"):
+        with open(fname, encoding="utf-8", errors="ignore") as file:
+            if file.readline().startswith("//Exported ASCII-File"):
+                x, y = read_witec_spectrum(fname)
+                return Spectrum(x=x, y=y)
     return Spectrum.from_local_file(fname)
 
 
@@ -924,7 +974,7 @@ def init_logging(log_dir, log_file="vamas_p6.log", level=logging.INFO, console_l
         '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
 
-    file_handler = logging.FileHandler(log_file)
+    file_handler = logging.FileHandler(log_file, encoding="utf-8")
     file_handler.setFormatter(formatter)
 
     stream_handler = logging.StreamHandler(sys.stdout)

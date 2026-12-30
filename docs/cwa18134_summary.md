@@ -121,11 +121,11 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   `xy` both certificates, cover.
 - CF is applied to `twinning_samples` (§7). If the reference measured the same
   sample, the spectra are normalized to its laser power and time and Q_HI is given.
-- Outputs under `{{config_output}}/twinning/<mode>/`: `twinning_results.csv`/`.xlsx`
+- Outputs under `{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/<mode>/`: `twinning_results.csv`/`.xlsx`
   (slopes, CF, Q_HI mean/min, PASS/FAIL/not_twinable/skipped/error verdicts +
   reasons),
-  regression & harmonization plots (`plots/`, incl. the §6.5(a) CF-corrected
-  overlay), and `twinning_harmonized.h5` (CF-multiplied TiPS spectra).
+  figures (`plots/`) after CWA 18134 Figures 7 (`_baseline.png`) and 8 (`_spectra.png`,
+  `_evaluation.png` with the §6.5 verification: CF-corrected points and Q_HI), and `twinning_harmonized.h5` (CF-multiplied TiPS spectra).
 - Spectra with subtracted background are used where there are some. At laser powers
   without a background the spectra are used as measured, with a note in the results: the
   baseline is removed anyway, but not the fixed pattern of the detector. If a participant

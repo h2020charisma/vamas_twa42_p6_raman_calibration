@@ -34,8 +34,8 @@ does not reimplement the matching/fitting math:
   `calmodel_<laser>_<path>.pkl` / `.json` (+ CWA CSV/JSON via
   `export_cwa_x`), and plots diagnostics (matched-peak overlays, calibration
   curve monotonicity, Si peak fit).
-- [`src/calibration_plots.py`](../src/calibration_plots.py) — the diagnostic
-  figure of the neon curve: matched, rejected and unmatched peaks, the
+- `ramanchada2.protocols.calibration.figures.plot_x_calibration` — the diagnostic
+  figure of the neon curve (options in [`src/calibration_plots.py`](../src/calibration_plots.py)): matched, rejected and unmatched peaks, the
   correction (reference − measured) and the residuals (reference − calibrated).
 - [`src/matched_peaks_analysis.py`](../src/matched_peaks_analysis.py) —
   peak-matching quality / systematic-vs-random error analysis consumed at

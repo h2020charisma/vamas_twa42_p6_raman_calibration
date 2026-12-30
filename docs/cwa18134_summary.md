@@ -94,8 +94,8 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
 - The pipeline runs the standard `spectraframe_load.py`,
   `spectraframe_calibrate.py` and `spectraframe_ycalibrate.py` tasks (or uses their
   products from `pipeline.yaml`), then one `twinning` task per mode (`src/twinning.py`, helpers in
-  `src/twinning_utils.py`) wraps ramanchada2's `TwinningComponent` via a
-  `QhiTwinningComponent` subclass.
+  `src/twinning_utils.py`) wraps ramanchada2's `TwinningComponent`
+  (`twinning_utils.twinning_component` has the settings).
 - Per configured reference participant (`twinning_reference_key`) ×
   twinned participant, per laser wavelength / optical path, it: selects the
   TiPS rows (sample tag `tips_sample_tag`), applies the
@@ -110,8 +110,7 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
 - The normalized RI_T intensities are regressed against the **reference** laser
   power, because after Formula 1 that is the power they correspond to ("shall
   have equivalent laser power", §6.3). Using RI_T's own power would scale CF by
-  LP_T / LP_R. ramanchada2's `TwinningComponent` does the latter; the subclass
-  here corrects it.
+  LP_T / LP_R, as ramanchada2 up to 1.5.0 did.
 - **144 cm⁻¹ and y-calibration exclude each other in practice.** The certified
   range of the intensity standards starts at 150 cm⁻¹ (532 nm) or 200 cm⁻¹
   (785 nm), so there is no certified correction at the band the CWA uses in its

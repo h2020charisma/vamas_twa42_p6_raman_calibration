@@ -61,8 +61,7 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
   - `calibration_analysis.py`, `matched_peaks_analysis.py` → post-hoc analysis
   - `spectraframe_tips.py` → TiPS quick-look listing of loaded TiPS rows
   - `twinning.py`, `twinning_utils.py` → CWA 18134 twinning (CF + Q_HI per
-    reference/twinned pair, via a `QhiTwinningComponent` subclass of
-    `ramanchada2.protocols.twinning.TwinningComponent`)
+    reference/twinned pair, with `ramanchada2.protocols.twinning.TwinningComponent`)
   - `qmatch.py`, `release.py` → matching QC, release copy
 - `src/utils.py` — shared helpers (template/config loading, plotting, TOC/HTML report helpers).
 - `src/matchpeaks.py`, `src/qmatch.py`, `src/deepcal.py` — peak-matching / interpolation algorithms.

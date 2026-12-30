@@ -4,8 +4,8 @@ The Ploomber stage around it is covered by test_twinning_stage.py.
 
 Fabricates reference and twinned TiPS SpectraFrames (TiO2 144 cm-1 RRB band whose
 intensity is strictly proportional to slope * laser_power_mW, plus a 638 cm-1 band
-for meaningful areas) and drives the repo-side QhiTwinningComponent (subclass of
-ramanchada2's TwinningComponent) from protocols/twinning.py.
+for meaningful areas) and drives twinning_component (the
+TwinningComponent of ramanchada2 with the settings of the pipeline).
 
 Cases (per docs/cwa18134_summary.md):
   * happy path: twinned slope = reference slope / 1.39  ->  CF ~= 1.39 (CWA Annex D
@@ -17,7 +17,7 @@ Cases (per docs/cwa18134_summary.md):
   * fewer than min_powers=5 distinct powers on both sides
   * twinned rows missing calibrated-meter laser_power_mW (CWA §5/§6.2)
   * flat-zero spectra -> all peak fits fail
-  ... all four negatives must raise NotEnoughPowers with a reason.
+  ... all four negatives must raise NotTwinable with a reason.
 """
 import re
 import sys
@@ -36,15 +36,15 @@ import ramanchada2
 from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.spectrum import Spectrum
 
-import twinning_plots  # noqa: E402
+from ramanchada2.protocols import twinning_figures  # noqa: E402
+from ramanchada2.protocols.twinning import NotTwinable, TwinningComponent, remove_baseline  # noqa: E402
 from twinning_utils import (  # noqa: E402
-    TWINNING_GROUPING_COLS,
-    NotEnoughPowers,
-    QhiTwinningComponent,
     build_twin_spectra_frame,
-    remove_baseline,
+    pair_table,
+    result_fields,
     select_tips_rows,
     tagged_rows,
+    twinning_component,
 )
 
 from utils import parse_numeric_value  # noqa: E402
@@ -101,13 +101,12 @@ def make_frame(key, slope, powers, mW_values=None, mW_missing=False, flat=False,
 
 
 def run_pair(ref_kwargs, twin_kwargs, power_tolerance=0.0, power_pairing="order"):
-    """Construct QhiTwinningComponent and derive_model — the contract point."""
-    cmp = QhiTwinningComponent(
+    """Construct twinning_component and derive_model — the contract point."""
+    cmp = twinning_component(
         twinned=make_frame("TWN", **twin_kwargs),
         reference=make_frame("REF", **ref_kwargs),
         boundaries=(50, 2000),
         reference_band_cm1=144.0,
-        grouping_cols=TWINNING_GROUPING_COLS,
         min_powers=5,
         power_tolerance=power_tolerance,
         power_pairing=power_pairing,
@@ -125,7 +124,7 @@ def _assert_cf_and_qhi(cmp, n_pairs=5):
     assert abs(cmp.correction_factor - TARGET_CF) < 0.05, (
         f"CF {cmp.correction_factor:.4f} not within 0.05 of {TARGET_CF}"
     )
-    qhi_df = cmp.compute_qhi()
+    qhi_df = pair_table(cmp.quality_factor())
     qhi = _qhi_values(qhi_df)
     assert len(qhi) == n_pairs, f"expected exactly {n_pairs} power-pair rows, got {len(qhi)}"
     assert ((qhi > 0.0) & (qhi < 1.5)).all(), f"implausible Q_HI values: {list(qhi)}"
@@ -165,7 +164,7 @@ def test_happy_path():
     # reference slope s, twinned slope s/1.39 -> CF must be ~1.39
     cmp = run_pair(dict(slope=1.0, powers=POWERS), dict(slope=1.0 / TARGET_CF, powers=POWERS))
     _assert_cf_and_qhi(cmp)
-    assert cmp.summary_fields()["verdict"] == "PASS"
+    assert result_fields(cmp)["verdict"] == "PASS"
     _assert_corrected_overlay(cmp)
 
 
@@ -173,19 +172,19 @@ def _expect_not_twinable(label, ref_kwargs, twin_kwargs, reason_contains=None,
                          power_tolerance=0.0, power_pairing="order"):
     try:
         run_pair(ref_kwargs, twin_kwargs, power_tolerance=power_tolerance, power_pairing=power_pairing)
-    except NotEnoughPowers as e:
+    except NotTwinable as e:
         msg = str(e)
         if reason_contains and reason_contains.lower() not in msg.lower():
             raise AssertionError(
-                f"{label}: NotEnoughPowers reason {msg!r} lacks {reason_contains!r}"
+                f"{label}: NotTwinable reason {msg!r} lacks {reason_contains!r}"
             )
-        print(f"    ({label}) NotEnoughPowers: {e}")
+        print(f"    ({label}) NotTwinable: {e}")
         return
     except Exception as e:
         raise AssertionError(
-            f"{label}: expected NotEnoughPowers, got {type(e).__name__}: {e}"
+            f"{label}: expected NotTwinable, got {type(e).__name__}: {e}"
         ) from e
-    raise AssertionError(f"{label}: expected NotEnoughPowers, but the pair twinned fine")
+    raise AssertionError(f"{label}: expected NotTwinable, but the pair twinned fine")
 
 
 def test_unbalanced_powers():
@@ -278,9 +277,9 @@ def test_corrected_points_lie_on_the_reference_line():
 def test_figure_of_the_spectra_has_the_enlarged_range_and_ends_with_equal_spectra():
     """CWA 18134 Figure 8: RI_R solid, RI_T dashed, in the same color for each laser power."""
     cmp = run_pair(dict(slope=1.0, powers=POWERS), dict(slope=1.0 / TARGET_CF, powers=POWERS))
-    fig = twinning_plots.plot_harmonization(cmp.reference, cmp.twinned, cmp.correction_factor)
+    fig = twinning_figures.plot_harmonization(cmp.reference, cmp.twinned, cmp.correction_factor)
     before, after, zoom_before, zoom_after = fig.axes
-    assert zoom_before.get_xlim() == zoom_after.get_xlim() == twinning_plots.ZOOM
+    assert zoom_before.get_xlim() == zoom_after.get_xlim() == twinning_figures.ZOOM
     for ax, equal in ((before, False), (after, True)):
         solid, dashed = ([ln for ln in ax.lines if ln.get_linestyle() == style] for style in ("-", "--"))
         assert len(solid) == len(dashed) == len(POWERS)
@@ -293,7 +292,7 @@ def test_figure_of_the_spectra_has_the_enlarged_range_and_ends_with_equal_spectr
 @pytest.mark.parametrize("line, text", [((-436.2, 3118.6), "y = 3119·LP − 436"), ((0.5, 0.0355), "y = 0.0355·LP + 0.5"),
                                         ((0, 2.5e6), "y = 2.50·10$^{6}$·LP + 0")])
 def test_equation_of_the_regression_line(line, text):
-    assert twinning_plots.equation(*line) == text
+    assert twinning_figures.equation(*line) == text
 
 
 @pytest.mark.parametrize("baseline", [{"method": "als", "lam": 1e5, "p": 0.001}, {"method": "snip", "niter": 40}])
@@ -320,8 +319,8 @@ def test_unpaired_powers_are_reported():
         dict(slope=1.0, powers=POWERS + [110.0]),
         power_pairing="percent",
     )
-    assert cmp.unpaired_ref_powers == [10.0]
-    assert cmp.unpaired_twin_powers == [110.0]
+    assert cmp.unpaired_reference_powers == [10.0]
+    assert cmp.unpaired_twinned_powers == [110.0]
     assert cmp.paired_powers == POWERS
 
 
@@ -334,12 +333,12 @@ def test_different_powers_are_paired_by_order(twin_powers, pairs, unpaired):
     """CWA §6.2: laser powers can be different in each instrument, Formula 1 normalizes."""
     twin = make_frame("TWN", slope=1.0 / TARGET_CF, powers=twin_powers)
     ref = make_frame("REF", slope=1.0, powers=POWERS)
-    cmp = QhiTwinningComponent(twin, ref)
+    cmp = twinning_component(twin, ref)
     cmp.derive_model()
     _assert_cf_and_qhi(cmp)
-    assert (cmp.paired_powers, cmp.unpaired_ref_powers, cmp.unpaired_twin_powers) == (pairs, [], unpaired)
-    with pytest.raises(NotEnoughPowers):
-        QhiTwinningComponent(make_frame("TWN", slope=1.0, powers=POWERS[:4]), ref)
+    assert (cmp.paired_powers, cmp.unpaired_reference_powers, cmp.unpaired_twinned_powers) == (pairs, [], unpaired)
+    with pytest.raises(NotTwinable):
+        twinning_component(make_frame("TWN", slope=1.0, powers=POWERS[:4]), ref)
 
 
 def test_missing_percentages_are_calculated_from_the_measured_power():
@@ -362,7 +361,7 @@ def test_integration_time_with_accumulations():
 def test_very_small_intensities_are_fitted():
     """Some participants deliver intensities per second and mW."""
     twin = make_frame("TWN", slope=1e-7, powers=POWERS)
-    cmp = QhiTwinningComponent(twin, make_frame("REF", slope=1.0, powers=POWERS))
+    cmp = twinning_component(twin, make_frame("REF", slope=1.0, powers=POWERS))
     cmp.derive_model()
     assert cmp.correction_factor == pytest.approx(1e7, rel=0.03)
 
@@ -376,10 +375,11 @@ def test_failed_peak_fit_is_repeated(monkeypatch, failures):
         calls.append((boundaries, prominence_coeff))
         return (None, None, None) if len(calls) <= failures else (1., 638., "fit")
 
-    monkeypatch.setattr(QhiTwinningComponent.__mro__[1], "calc_peak_intensity", fit)
-    component = object.__new__(QhiTwinningComponent)
+    monkeypatch.setattr(TwinningComponent, "calc_peak_intensity", fit)
+    component = object.__new__(TwinningComponent)
     component.reference_band_nm = 638
-    intensity, _, _ = component.calc_peak_intensity(Spectrum(x=X, y=np.full_like(X, 4.)))
+    component.peak_prominence_coeff = 10
+    intensity, _, _ = component.fit_reference_band(Spectrum(x=X, y=np.full_like(X, 4.)))
     assert intensity == (4. if failures < 4 else None)
     assert calls[:4] == [((588, 688), 10), ((593, 683), 10), ((598, 678), 10), ((588, 688), 5)][:len(calls)]
     assert len(calls) == min(failures, 3) + 1
@@ -443,13 +443,13 @@ def _shipped_tips(instrument):
 def test_real_instruments_give_reciprocal_correction_factors():
     """Different powers (292 vs 285 mW at 100 %) and exposure times (6 vs 7 s)."""
     a, b = _shipped_tips("FNMT-B_BW785"), _shipped_tips("ICV_BW785")
-    forward, backward = QhiTwinningComponent(b, a), QhiTwinningComponent(a, b)
+    forward, backward = twinning_component(b, a), twinning_component(a, b)
     forward.derive_model()
     backward.derive_model()
     assert forward.paired_powers == ["20/20", "40/40", "60/60", "80/80", "100/100"]
     assert forward.correction_factor * backward.correction_factor == pytest.approx(1, abs=0.01)
-    assert min(forward._r2(forward.reference), forward._r2(forward.twinned)) > 0.95
-    forward.compute_qhi()
+    assert min(forward.r_squared(forward.reference), forward.r_squared(forward.twinned)) > 0.95
+    forward.quality_factor()
     assert forward.qhi_mean > 0.85
 
 
@@ -459,7 +459,7 @@ def test_other_sample_without_reference_measurement_keeps_its_conditions():
     other = make_frame("TWN", slope=0.5, powers=[50.0], mW_values=[7.0])
     table, twinned, reference = cmp.harmonize_sample(other)
     assert reference is None
-    assert table["Q_HI"].isna().all()
+    assert table["qhi"].isna().all()
     assert table["laser_power_mW_harmonized"].iloc[0] == 7.0
     ratio = max(twinned["spectrum_harmonized"].iloc[0].y) / max(twinned["spe_processed"].iloc[0].y)
     assert ratio == pytest.approx(TARGET_CF, abs=0.02)
@@ -470,5 +470,6 @@ def test_areas_are_compared_over_the_common_range():
     twin = make_frame("TWN", slope=1.0, powers=POWERS)
     twin["spectrum"] = [spe.trim_axes(method="x-axis", boundaries=(90, 1200))
                         for spe in twin["spectrum"]]
-    cmp = QhiTwinningComponent(twin, ref, boundaries=(50, 2000))
-    assert cmp.boundaries == pytest.approx((90, 1200), abs=1)
+    cmp = twinning_component(twin, ref, boundaries=(50, 2000))
+    cmp.derive_model()
+    assert cmp.window == pytest.approx((90, 1200), abs=1)

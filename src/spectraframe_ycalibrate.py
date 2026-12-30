@@ -1,7 +1,8 @@
 import pandas as pd
 import os.path
 from pathlib import Path
-from calibration_plots import LASER_COMPARISON, plot_intensity_calibration
+from ramanchada2.protocols.calibration.figures import plot_y_calibration
+from calibration_plots import LASER_COMPARISON, corrected_sample
 from plot_style import panel_figsize, COLORS
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
@@ -59,27 +60,6 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
 def reference_band(tag):
     """Strongest band next to 1000 cm-1, where the factor is about 1."""
     return {pst_tag: LASER_COMPARISON["pst_tag"]["band"], apap_tag: LASER_COMPARISON["apap_tag"]["band"]}[tag]
-
-
-def corrected_sample(op_data, xcalmodel, ycal):
-    """Polystyrene, or paracetamol if it was not measured, for plot_intensity_calibration.
-
-    Returns:
-        (tag, reference band, x-calibrated, x- and y-calibrated) or None
-    """
-    if xcalmodel is None:
-        return None
-    for tag in (pst_tag, apap_tag):
-        spe = average_spe(op_data, tag)
-        if spe is None:
-            continue
-        try:
-            _, before, after = calibrate_sample(spe, xcalmodel, ycal)
-        except Exception:
-            traceback.print_exc()
-            continue
-        return tag, reference_band(tag), before, after
-    return None
 
 
 def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
@@ -201,8 +181,8 @@ def main(df, calmodel_path, config):
             title = f"[{key}] {laser_wl}nm {optical_path}"
             if srm_optical_path != optical_path:
                 title += f", standard of {srm_optical_path}"
-            plot_intensity_calibration(ycal, title, corrected_sample(
-                op_data, load_calibration_model(laser_wl, optical_path, calmodel_path), ycal))
+            plot_y_calibration(ycal, title, corrected_sample(
+                op_data, load_calibration_model(laser_wl, optical_path, calmodel_path), ycal, pst_tag, apap_tag))
             plt.show()
         if ycalmodels:
             tables.append(report_standards(

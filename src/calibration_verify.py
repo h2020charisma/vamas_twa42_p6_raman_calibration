@@ -4,7 +4,9 @@ from IPython.display import display
 import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 import ramanchada2.misc.constants as rc2const
-from calibration_plots import LASER_COMPARISON, laser_band_areas, plot_laser_comparison, plot_neon_calibration
+from ramanchada2.protocols.calibration.figures import plot_y_calibration
+from calibration_plots import (LASER_COMPARISON, corrected_sample, laser_band_areas, plot_laser_comparison,
+                               plot_neon_calibration)
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, silicon_tags, find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, get_config_prominence_coeff, get_config_si_profile, get_si_window, plot_biclustering, plot_spectra_heatmaps)
@@ -106,6 +108,10 @@ toc_heading("Calibration model fit for each entry, laser wavelength, and optical
 toc_heading("(Left panel) shows the calibration curve with all measured (blue) and reference (red) Ne peaks and lines between the matched ones; the dotted line marks the fitted silicon (Si) Raman peak position (in nm).","p")
 toc_heading("(Middle panels) show the correction (reference − measured) and the residuals (reference − calibrated) of the matched Ne peaks.","p")
 toc_heading("(Right panel) overlays the Si reference spectrum before and after x-axis calibration, illustrating peak alignment and fit quality.","p")
+if mode == "xy":
+    toc_heading("The second figure of each optical path is the relative intensity calibration used here: "
+                "(a) certified curve, measured standard and the fit to it, with the deviation of the fit below; "
+                "(b) correction factor; (c) a sample before and after the correction.", "p")
 
 original = {}
 calibrated = {}
@@ -148,6 +154,10 @@ for key in upstream["spectracal_*"].keys():
 
         try:
             plot_model(calmodel, entry, laser_wl, optical_path, [spe_sil],spe_units=si_units )
+            if ycalmodels is not None:  # the first model is the one that is used
+                plot_y_calibration(
+                    ycalmodels[0], f"[{entry}] {laser_wl}nm {optical_path}, {ycalmodels[0].ref.id}",
+                    corrected_sample(op_data, calmodel, ycalmodels[0], pst_tag, validation_tag))
         except Exception as err:  # only a diagnostic figure, the verification goes on
             logger.exception(err)
         fig, (ax, ax1, ax2, ax3) = plt.subplots(1, 4, figsize=panel_figsize(4, width=3.0), layout="constrained")

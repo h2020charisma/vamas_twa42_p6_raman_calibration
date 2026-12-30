@@ -19,6 +19,7 @@ from ramanchada2.spectrum import Spectrum  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import calibration_plots as cp  # noqa: E402
+from ramanchada2.protocols.calibration import figures as rc  # noqa: E402
 
 WL = 785
 SHIFT = 0.3  # nm, error of the simulated wavelength axis
@@ -68,22 +69,22 @@ def _reject_first(model):
 
 def test_all_peaks_are_on_the_axes_and_the_matched_ones_on_the_curve(model):
     ax = _figure(model, title="P6 785nm OP1").axes[0]
-    x, y, used = cp.matched_pairs(model)
+    x, y, used = rc.matched_pairs(model)
     assert used.sum() > 10
-    measured = np.concatenate([_markers(ax, cp.MEASURED, m) for m in "ox"])
-    reference = np.concatenate([_markers(ax, cp.REFERENCE, m) for m in "ox"])
+    measured = np.concatenate([_markers(ax, rc.MEASURED, m) for m in "ox"])
+    reference = np.concatenate([_markers(ax, rc.REFERENCE, m) for m in "ox"])
     assert np.allclose(np.sort(measured[:, 0]), sorted(model.spe_pos_dict))
     assert np.allclose(np.sort(reference[:, 1]), sorted(model.ref))
-    assert np.allclose(_markers(ax, cp.CURVE, "o"), np.column_stack([x[used], y[used]]))
+    assert np.allclose(_markers(ax, rc.CURVE, "o"), np.column_stack([x[used], y[used]]))
     # every marker is inside the chart
     assert ax.get_ylim()[0] < measured[:, 1].min() and ax.get_xlim()[0] < reference[:, 0].min()
 
 
 def test_a_line_leads_from_each_measured_peak_to_the_curve_and_to_its_reference_line(model):
     _, ax = plt.subplots()
-    cp.plot_matched_peaks(model, ax)
+    rc.plot_matched_peaks(model, ax)
     segments = np.concatenate([s for c in ax.collections if c.get_alpha() == 0.45 for s in [c.get_segments()] if s])
-    x, y, _ = cp.matched_pairs(model)
+    x, y, _ = rc.matched_pairs(model)
     ends = segments[:, 1]  # each pair twice: from the measured and from the reference peak
     for pair in zip(x, y):
         assert np.isclose(ends, pair).all(axis=1).sum() == 2
@@ -92,17 +93,17 @@ def test_a_line_leads_from_each_measured_peak_to_the_curve_and_to_its_reference_
 def test_a_rejected_pair_is_a_cross_in_all_panels():
     model = _reject_first(_model())
     fig = _figure(model)
-    x, y, used = cp.matched_pairs(model)
+    x, y, used = rc.matched_pairs(model)
     assert (~used).sum() >= 1
     for ax in fig.axes:
-        crosses = _markers(ax, cp.CURVE, "x")
+        crosses = _markers(ax, rc.CURVE, "x")
         assert np.allclose(np.sort(crosses[:, 0]), np.sort(x[~used]))
 
 
 def test_correction_is_the_shift_and_the_residuals_are_what_is_left(model):
     fig = _figure(model)
-    x, y, used = cp.matched_pairs(model)
-    correction, residuals = (_markers(ax, cp.CURVE, "o") for ax in fig.axes[1:])
+    x, y, used = rc.matched_pairs(model)
+    correction, residuals = (_markers(ax, rc.CURVE, "o") for ax in fig.axes[1:])
     assert np.median(correction[:, 1]) == pytest.approx(SHIFT, abs=0.05)
     assert np.allclose(residuals[:, 1], (y - model.model(x))[used])
     assert abs(np.median(residuals[:, 1])) < 0.05
@@ -112,7 +113,7 @@ def test_a_far_rejected_pair_does_not_set_the_scale_of_the_residuals():
     model = _reject_first(_model())
     model.matched_peaks.loc[0, "reference"] += 5
     _, ax = plt.subplots()
-    cp.plot_residuals(model, ax)
+    rc.plot_residuals(model, ax)
     assert ax.get_ylim()[1] < 1
     assert "1 rejected outside the scale" in ax.get_title()
 
@@ -145,10 +146,10 @@ def _dashed(line):
 @pytest.mark.parametrize("dashed", [True, False])
 def test_the_extrapolated_part_is_dashed_and_can_be_switched_off(model, monkeypatch, dashed):
     monkeypatch.setattr(cp, "DASHED_EXTRAPOLATION", dashed)
-    x, _, used = cp.matched_pairs(model)
+    x, _, used = rc.matched_pairs(model)
     lo, hi = x[used].min(), x[used].max()
     for ax in _figure(model).axes[:2]:
-        curves = [line for line in ax.lines if line.get_color() == cp.CURVE and len(line.get_xdata()) > 1
+        curves = [line for line in ax.lines if line.get_color() == rc.CURVE and len(line.get_xdata()) > 1
                   and line.get_marker() == "None"]
         outside = [line for line in curves if _dashed(line)]
         solid = np.concatenate([line.get_xdata() for line in curves if not _dashed(line)])
@@ -166,7 +167,7 @@ def test_a_decreasing_curve_is_reported(monkeypatch):
     monkeypatch.setattr(model, "model", lambda x: curve(x) - 40 * np.exp(-((x - (lo + hi) / 2) / 5) ** 2))
     fig = _figure(model, title="P6 785nm OP1")
     assert "Number of non-monotonic points" in fig._suptitle.get_text()
-    assert cp.decreasing_points(np.array([0.0, 1, 2, 1.5, 3]))[0].tolist() == [False, False, True, True, False]
+    assert rc.decreasing_points(np.array([0.0, 1, 2, 1.5, 3]))[0].tolist() == [False, False, True, True, False]
 
 
 def _ycal(cert="NIST532_SRM2242a", response=lambda x: np.exp(-x / 1500), **kwargs):
@@ -191,7 +192,7 @@ def _sample(ycal):
 
 def test_intensity_standard_is_shown_with_its_fit_on_one_axis():
     ycal = _ycal()
-    axes = cp.plot_intensity_calibration(ycal, title="P6 532nm OP1")
+    axes = rc.plot_y_calibration(ycal, title="P6 532nm OP1")
     assert set(axes) == {"standard", "deviation", "factor"}
     assert len(axes["standard"].figure.axes) == 3  # no twin axes
     x, measured = _line(axes["standard"], "measured")
@@ -206,7 +207,7 @@ def test_intensity_standard_is_shown_with_its_fit_on_one_axis():
 
 def test_the_factor_is_the_applied_one_and_follows_the_measured_points():
     ycal = _ycal()
-    axes = cp.plot_intensity_calibration(ycal)
+    axes = rc.plot_y_calibration(ycal)
     x, factor = _line(axes["factor"], "certified / fit")
     assert np.interp(1000, x, factor) == pytest.approx(1, abs=1e-3)
     ones = Spectrum(x=x, y=np.ones(len(x)))
@@ -217,7 +218,7 @@ def test_the_factor_is_the_applied_one_and_follows_the_measured_points():
 
 
 def test_a_failed_fit_is_named_and_not_drawn():
-    axes = cp.plot_intensity_calibration(_ycal(model_method="pchip"))
+    axes = rc.plot_y_calibration(_ycal(model_method="pchip"))
     assert not any(line.get_label().startswith("fit") for line in axes["standard"].lines)
     assert "interpolated" in axes["deviation"].texts[0].get_text()
     assert [line.get_label() for line in axes["factor"].lines][0] == "certified / measured"
@@ -225,7 +226,7 @@ def test_a_failed_fit_is_named_and_not_drawn():
 
 def test_the_sample_is_normalized_to_the_same_band_before_and_after():
     ycal = _ycal()
-    axes = cp.plot_intensity_calibration(ycal, sample=_sample(ycal))
+    axes = rc.plot_y_calibration(ycal, sample=_sample(ycal))
     ratios = []
     for name in ("before", "after"):
         x, y = _line(axes["sample"], name)
@@ -237,7 +238,7 @@ def test_the_sample_is_normalized_to_the_same_band_before_and_after():
 
 def test_a_fit_that_goes_through_zero_keeps_the_scale_of_the_factor_readable():
     ycal = _ycal(response=lambda x: np.exp(-(x / 900) ** 2))
-    axes = cp.plot_intensity_calibration(ycal, sample=_sample(ycal))
+    axes = rc.plot_y_calibration(ycal, sample=_sample(ycal))
     axes["factor"].figure.canvas.draw()
     lo, hi = axes["factor"].get_ylim()
     assert 0 < lo < 1 < hi <= 1000 and axes["factor"].get_yscale() == "log"

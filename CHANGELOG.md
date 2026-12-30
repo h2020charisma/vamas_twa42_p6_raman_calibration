@@ -18,10 +18,14 @@ calibration settings, and a shared publication-style figure setup.
   - Twinning with incomplete TiPS data; failed TiO2 peak fits are repeated.
   - Results in the folder of the calibration settings,
     `processed_{fit_ne_peaks}_{match_mode}_{interpolator}/twinning/{xy,x}/`.
-  - Figures after CWA 18134 Figures 7 and 8 (`twinning_plots.py`): spectra before and after the
+  - Figures after CWA 18134 Figures 7 and 8 (`ramanchada2.protocols.twinning_figures`): spectra before and after the
     baseline removal, before and after the CF, power regression lines with the verification.
   - The baseline is removed once, after the calibration and the normalization (section 6.3), with
     the same criterion for all instruments; ALS or SNIP, configured with `twinning_baseline`.
+  - The twinning itself is `TwinningComponent` of ramanchada2, with the settings of the pipeline
+    (`twinning_utils.twinning_component`); the own subclass is removed. The intensity of the reference band is
+    interpolated at its fitted position, not read at the next point: CF changes by up to 3 %, for
+    one instrument with few points per band by 7 %.
   - Files that can not be used (maps, missing files) are named in one line per participant, with a
     warning only if no spectrum is left at a laser power. ASCII exports of WITec are read.
   - Tests: `tests/test_twinning.py`, `tests/test_twinning_stage.py`.
@@ -67,13 +71,14 @@ calibration settings, and a shared publication-style figure setup.
   axis labels with quantity and unit, for example "Raman shift / cm⁻¹"; Arial with a DejaVu
   Sans fallback so that `cm⁻¹` renders; constrained layout; x-calibration curve drawn as one
   line with the non-monotonic part overlaid. The `spectraframe_load` figures stay full width.
-- **Neon calibration figure** (`src/calibration_plots.py`), instead of the two separate plots of
+- **Neon calibration figure** (`plot_x_calibration` of ramanchada2), instead of the two separate plots of
   the calibration curve: all measured and reference peaks with lines between the matched ones,
   the correction (reference − measured) and the residuals (reference − calibrated). The
   extrapolated part of the curve is dashed (`DASHED_EXTRAPOLATION = False` switches it off).
   The same figure, with the silicon peak, is in the `calibration_verify` reports.
   Tests: `tests/test_calibration_plots.py`.
-- **Relative intensity calibration figure** in the `spectracaly` reports, instead of the three panels
+- **Relative intensity calibration figure** (`plot_y_calibration` of ramanchada2) in the `spectracaly` and
+  `calibration_verify` (`xy`) reports, instead of the three panels
   with twin axes: the certified curve, the measured standard and the curve fitted to it with the
   deviation (measured − fit), the correction factor, and polystyrene (paracetamol if there is none)
   before and after the correction, normalized to the same band.

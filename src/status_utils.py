@@ -180,9 +180,7 @@ def corrected_pst_ratio(subtracted, calmodel, ycalmodel):
 
 def intensity_factor(ycalmodel, x):
     """Factor of the intensity correction at x, relative to 1000 cm-1."""
-    def factor(v):
-        return np.asarray(ycalmodel.ref.Y(v), float) / np.asarray(ycalmodel.model(v), float)
-    return factor(np.asarray(x, float)) / factor(np.array([1000.]))[0]
+    return ycalmodel.intensity_factor(x, relative_to=1000)
 
 
 def compare_intensity_standards(subtracted, calmodel, ycalmodels, shifts=(300, 640, 1600, 2000, 2500, 3000)):

@@ -256,7 +256,7 @@ def test_unexpected_error_is_not_reported_as_a_property_of_the_data(run_stage, m
     def boom(self, *args, **kwargs):
         raise RuntimeError("plotting broke")
 
-    monkeypatch.setattr(twinning_utils.QhiTwinningComponent, "plot", boom)
+    monkeypatch.setattr(twinning_utils.TwinningComponent, "plot", boom)
     product = run_stage(POWERS)
     (row,) = pd.read_csv(product["results"]).to_dict("records")
     assert row["verdict"] == "error"

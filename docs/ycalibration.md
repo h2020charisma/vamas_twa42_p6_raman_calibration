@@ -132,7 +132,7 @@ Differences between the objectives are then not corrected.
 
 ## Figure in the report
 
-`calibration_plots.plot_intensity_calibration` draws one figure per optical path and standard:
+`ramanchada2.protocols.calibration.figures.plot_y_calibration` draws one figure per optical path and standard:
 
 - **(a) Intensity standard**: the certified curve, the measured standard (x-calibrated) and the curve
   fitted to it, each on the same axis; below it measured − fit in % of the maximum, with its RMS. If

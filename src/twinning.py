@@ -3,7 +3,7 @@
 Twins each configured participant (RI_T) against the configured reference (RI_R):
 the TiPS test-sample spectra (>= min_powers distinct laser powers, measured mW
 from a calibrated power meter) are x-calibrated with the spectracal calmodels,
-paired per laser power (power_pairing) and passed through QhiTwinningComponent, which yields the
+paired per laser power (power_pairing) and passed through the TwinningComponent of ramanchada2, which yields the
 Correction Factor CF = S_RIR / S_RIT (Formula 3) plus the Q_HI quality factor
 (Formula 4, PASS > 0.9) and the CWA section 6.5 verification figures. The CF is
 then applied to other samples of the twinned instrument (section 7).
@@ -23,10 +23,11 @@ import matplotlib.pyplot as plt
 import pandas as pd
 from IPython.display import Image, Markdown, display
 from ramanchada2.protocols.spectraframe import SpectraFrame
+from ramanchada2.protocols.twinning import NotTwinable
+from ramanchada2.protocols.twinning_figures import plot_baseline, plot_harmonization
 
-from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
-                            TWINNING_GROUPING_COLS, prepare_key_groups)
-from twinning_plots import plot_baseline, plot_harmonization
+from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, SAMPLE_NAMES, STATUS_OK, SUBTRACTED, pair_table,
+                            prepare_key_groups, result_fields, twinning_component)
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
 # + tags=["parameters"]
@@ -131,7 +132,7 @@ def save_and_show(fig, filename):
 def plot_pair(cmp, stem):
     """The figures of CWA 18134 for one pair, with the numbers of the figures they follow."""
     reference, twinned = cmp.reference, cmp.twinned
-    show_figure(plot_baseline(reference, twinned, cmp.boundaries), f"{stem}_baseline.png",
+    show_figure(plot_baseline(cmp), f"{stem}_baseline.png",
                 "Calibrated spectra before and after the baseline removal (as CWA 18134 Figure 7), those of RI_T "
                 "normalized to the laser power and integration time of RI_R. Baseline settings for all spectra: "
                 f"{', '.join(f'{name} {value}' for name, value in cmp.baseline.items())}. "
@@ -157,6 +158,7 @@ def harmonize_samples(cmp, pair, stem):
             continue
         frame_ref = sample_frame(pair["reference_key"], tag, pair["laser_wl"], pair["optical_path_ref"])
         table, twinned, reference = cmp.harmonize_sample(frame_twin, frame_ref)
+        table = table.rename(columns=SAMPLE_NAMES)
         sample_rows.append(table.assign(**pair)[[*pair, *table.columns]])
         sample_frames.append(twinned.assign(**pair))
         show_figure(plot_harmonization(reference, twinned, cmp.correction_factor, tag), f"{stem}_{tag}.png",
@@ -183,23 +185,21 @@ def run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin
     """Twin one (reference, candidate) optical-path pair; returns the summary row."""
     fit_r, val_r = split_validation(frame_ref)
     fit_t, val_t = split_validation(frame_twin)
-    cmp = QhiTwinningComponent(
+    cmp = twinning_component(
         fit_t, fit_r,
         boundaries=boundaries,
         reference_band_cm1=rrb,
-        grouping_cols=TWINNING_GROUPING_COLS,
         min_powers=min_powers,
         power_tolerance=power_tolerance,
         power_pairing=power_pairing,
         baseline=baseline,
     )
     cmp.derive_model()
-    qhi = cmp.compute_qhi()
-    row = cmp.summary_fields()
+    qhi = pair_table(cmp.quality_factor())
+    row = result_fields(cmp)
     row.update(ycal_ref=frame_ref["ycal_certificate"].iloc[0],
                ycal_twin=frame_twin["ycal_certificate"].iloc[0],
-               notes=deviations(row["n_powers_fit"], reference=frame_ref, twinned=frame_twin),
-               range_lo_cm1=cmp.boundaries[0], range_hi_cm1=cmp.boundaries[1])
+               notes=deviations(row["n_powers_fit"], reference=frame_ref, twinned=frame_twin))
 
     pair = dict(zip(PAIR_COLUMNS, (ref_key, twin_key, laser_wl, op_ref, op_twin)))
 
@@ -211,12 +211,14 @@ def run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin
     qhi_rows.append(qhi)
     row["n_powers_validation"] = 0
     row["Q_HI_validation_mean"] = None
-    if validation_powers:
-        vdf = cmp.validation_qhi(val_r, val_t)
-        if not vdf.empty:
+    if validation_powers and len(val_r) and len(val_t):
+        try:
+            vdf = pair_table(cmp.validation_qhi(val_t, val_r))
             val_rows.append(identified(vdf))
-            row["n_powers_validation"] = int(vdf.shape[0])
-            row["Q_HI_validation_mean"] = float(vdf["Q_HI"].mean())
+            row["n_powers_validation"] = len(vdf)
+            row["Q_HI_validation_mean"] = cmp.validation_qhi_mean
+        except NotTwinable as err:
+            logger.warning(f"{ref_key} {twin_key} {laser_wl}nm: no validation, {err}")
 
     stem = f"{ref_key}__{twin_key}_wl{laser_wl}_{op_ref}_{op_twin}"
     toc_collapsible(

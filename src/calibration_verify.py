@@ -3,9 +3,10 @@ import pandas as pd
 from IPython.display import display
 import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
+import ramanchada2.misc.constants as rc2const
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
-from utils import (find_peaks, plot_si_peak, load_config, unicode_unit,
-                   get_config_findkw, get_config_prominence_coeff, plot_biclustering, plot_spectra_heatmaps)
+from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, SILICON_TAGS, find_peaks, plot_si_peak, load_config, unicode_unit,
+                   get_config_findkw, get_config_prominence_coeff, get_config_si_profile, plot_biclustering, plot_spectra_heatmaps)
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 import warnings
@@ -32,6 +33,10 @@ mode = None
 match_mode = None
 interpolator = None
 fit_peaks = None
+# common grid of the spectra (cm-1, number of bins): the same for all participants, the similarity
+# of spectra is calculated on it
+resample_range = (300, 3 * 1024 + 300)
+resample_bins = 3 * 1024
 # -
 
 logger = init_logging(Path(product["nb"]).parent , f"calibration_verify_{mode}.log", roots=[config_root])
@@ -39,21 +44,20 @@ _config = load_config(os.path.join(config_root, config_templates))
 warnings.filterwarnings('ignore')
 
 
-def get_reference_peaks(tag):
-    print(tag)
-    _lookup_cm1 = {
-        "Si": {520.45 : 1},
-        "S0B":  {520.45 : 1},
-        "S0P":  {520.45 : 1},
-        "S0N":  {520.45 : 1},
-        "S1N":  {520.45 : 1},
-        "PST": {620.9:16, 795.8:10, 1001.4:100,  1031.8:27, 1155.3:13, 1450.5:8,  1583.1:12, 1602.3:28, 2852.4:9, 2904.5:13},
-        "CAL": {155.21:1, 281.26:1, 711.95:1, 1085.91:1, 1435.22:1, 1748.91:1}
-    }
-    return _lookup_cm1.get(tag, None)
+SI_CM1 = {520.45: 1}  # CWA 18133 Table 6
+# PST bands used for the verification: the ramanchada2 list without the 3054 cm-1 band,
+# which lies outside the measured range of most instruments
+PST_CM1 = {cm1: weight for cm1, weight in rc2const.PST_RS_dict.items() if cm1 != 3054.3}
 
-def get_profile(tag):
-    return "Pearson4" if tag in ["Si", "S0B", "S0N"] else "Gaussian"
+
+def get_reference_peaks(tag):
+    """Reference bands (cm-1: weight) of a sample tag, None for other samples."""
+    if tag in SILICON_TAGS:
+        return SI_CM1
+    return {"PST": PST_CM1, "CAL": rc2const.calcite_cwa_dict}.get(tag, None)
+
+def get_profile(tag, entry):
+    return get_config_si_profile(_config, entry) if tag in SILICON_TAGS else "Gaussian"
 
 def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units=None):
     fig, (ax, ax1, ax2) = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
@@ -68,7 +72,7 @@ def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units
             sil_calibrated = calmodel.apply_calibration_x(spe_sil, spe_units=spe_units )
             try:
                 fitres, cand = find_peaks(sil_calibrated,
-                                          profile="Pearson4",
+                                          profile=get_config_si_profile(_config, entry),
                                           find_kw=get_config_findkw(_config, 
                                                                     entry, "si"),
                                           prominence_coeff=get_config_prominence_coeff(_config, entry, "si")
@@ -150,9 +154,7 @@ for key in upstream["spectracal_*"].keys():
                 axes[_tag] = ax3
         for tag, axis in axes.items():
             try:
-                boundaries = (300, 3*1024+300)
-                #boundaries = (300, 300+1024)
-                bins = 1024 *3
+                bins = resample_bins
                 #bins = 400
                 strategy = "minmax"
                 spline = "pchip"
@@ -161,7 +163,10 @@ for key in upstream["spectracal_*"].keys():
                 spe = average_spe(op_data, tag)
                 if spe is None:
                     continue
+                # range of the sample: preprocess.trim_axes of the participant, otherwise what was measured
+                boundaries = get_boundaries(tag, optical_path, _config["templates"][entry])
                 spe = trim_sample(spe, tag, boundaries)
+                boundaries = tuple(resample_range)
 
                 logger.debug(f"{entry} {laser_wl} {optical_path} {tag} spe.y_noise_MAD() {spe.y_noise_MAD()}")
                 # baseline, x calibration, y calibration
@@ -188,17 +193,20 @@ for key in upstream["spectracal_*"].keys():
                 _refs = get_reference_peaks(tag)
                 if _refs is not None:       
                     logger.debug(f"{entry} {laser_wl} {optical_path} match_peaks4analysis {tag}")             
+                    # prominence_coeff (noise of each spectrum) and max_distance come from the config
                     df_calib = match_peaks4analysis(
-                        spectra =_spectra,
-                        ref=_refs,                        
+                        spectra=_spectra,
+                        ref=_refs,
                         spe_units="cm-1",
-                        find_kw={}, 
-                        fit_peaks_kw={}, 
-                        profile=get_profile(tag), 
+                        find_kw=get_verify_find_kw(_config, entry, tag),
+                        fit_peaks_kw={},
+                        profile=get_profile(tag, entry),
                         should_fit=fit_peaks is not False,
-                        match_method = match_mode,
+                        match_method=match_mode,
                         stages=_stages,
-                        auto_reduce_degree = True
+                        auto_reduce_degree=True,
+                        prominence_coeff=get_verify_prominence_coeff(_config, entry, tag),
+                        max_distance=get_max_match_distance(_config, entry)
                     )
                 else:
                     df_calib = None

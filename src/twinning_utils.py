@@ -320,7 +320,7 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         min_powers: minimum distinct laser power levels for an ok group.
         ycalmodels_dir: spectracaly ycalmodels folder; None to calibrate x only. The
             certificate used is recorded in the ycal_certificate column.
-        boundaries: spectral range, cm-1 (samples with a Si tag: see trim_sample).
+        boundaries: spectral range, cm-1.
 
     Returns:
         dict[(laser_wl, optical_path)] -> (SpectraFrame | None, status, reason)

@@ -4,6 +4,8 @@ Importing ``utils`` calls :func:`apply_style`, so every pipeline stage gets the 
 Use :func:`panel_figsize` instead of hardcoded ``figsize`` values, and :data:`PALETTE` /
 :data:`COLORS` instead of literal colors.
 """
+import warnings
+
 import matplotlib as mpl
 from cycler import cycler
 
@@ -47,6 +49,9 @@ def panel_figsize(n_cols=1, n_rows=1, height=PANEL_HEIGHT, width=PANEL_WIDTH):
 
 def apply_style():
     """Set rcParams once; safe to call repeatedly."""
+    # ramanchada2's Plottable.plot() always calls ax.legend(), also for unlabeled curves
+    warnings.filterwarnings("ignore", message="No artists with labels found to put in legend",
+                            category=UserWarning)
     mpl.rcParams.update({
         # fonts
         # Arial has no U+207B (superscript minus, used in "cm⁻¹"); DejaVu Sans is the per-glyph fallback
@@ -109,34 +114,6 @@ def apply_style():
         "pdf.fonttype": 42,
         "svg.fonttype": "none",
     })
-
-
-def _plot_spectrum_as_line(self, ax, *args, **kwargs):
-    """Draw a spectrum as a plain line; use error bars only if the spectrum really has errors.
-
-    ramanchada2's ``Spectrum._plot`` always calls ``ax.errorbar`` (with all-zero errors for
-    measured spectra), which puts error-bar glyphs into legends and caps on every point.
-    """
-    x_err = getattr(self, "x_err", None)
-    y_err = getattr(self, "y_err", None)
-    has_err = any(e is not None and len(e) and e.any() for e in (x_err, y_err))
-    if has_err:
-        ax.errorbar(self.x, self.y, xerr=x_err, yerr=y_err, **kwargs)
-    else:
-        fmt = kwargs.pop("fmt", None)
-        if fmt:
-            ax.plot(self.x, self.y, fmt, **kwargs)
-        else:
-            ax.plot(self.x, self.y, **kwargs)
-
-
-def patch_spectrum_plot():
-    """Make ramanchada2 Spectrum.plot() draw error-free spectra as plain lines."""
-    try:
-        from ramanchada2.spectrum import Spectrum
-    except ImportError:  # style module stays usable without ramanchada2
-        return
-    Spectrum._plot = _plot_spectrum_as_line
 
 
 def patch_axes_grid():

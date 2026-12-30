@@ -126,7 +126,7 @@ def corrected_pst_ratio(subtracted, calmodel, ycalmodel):
     spectra = [s for s in of_sample(subtracted, "PST")["spectrum"] if hasattr(s, "x")]
     if not spectra:
         return None
-    _, xcal, xycal = calibrate_sample(trim_sample(spectra[0], "PST", (300, 3500)), calmodel, ycalmodel)
+    _, xcal, xycal = calibrate_sample(spectra[0], calmodel, ycalmodel)
 
     def ratio(s):
         a, b = (s.y[abs(s.x - v) < 8] for v in (1602.3, 1001.4))

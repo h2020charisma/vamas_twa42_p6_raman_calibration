@@ -72,19 +72,26 @@ def test_660_is_calibrated_and_an_unsupported_wavelength_is_skipped(tmp_path):
     assert calibrated.x[np.argmax(calibrated.y)] == pytest.approx(520.45, abs=2)  # 2 cm-1 grid
 
 
-def test_reference_lines_can_be_excluded():
-    config = {"templates": {"SET": {"neon_exclude": [811.85, 878.38]}}}
+def test_excluded_neon_lines_come_from_the_config_and_ramanchada2_leaves_them_out():
+    from ramanchada2.protocols.calibration.xcalibration import exclude_reference_lines
+    config = {"templates": {"SET": {"neon_exclude": [811.85, 878.38]}, "EMPTY": {"neon_exclude": []}}}
+    assert utils.get_neon_exclude(config, "OTHER") is None
+    assert utils.get_neon_exclude(config, "EMPTY") is None
+    exclude = utils.get_neon_exclude(config, "SET")
     full = rc2const.NEON_WL[785]
-    assert utils.get_neon_reference(config, "OTHER", 785) == full
-    lines = utils.get_neon_reference(config, "SET", 785)
+    lines = exclude_reference_lines(full, exclude, "nm", 785)
     assert {round(nm, 2) for nm in set(full) - set(lines)} == {811.85, 878.38}
     assert len(rc2const.NEON_WL[785]) == len(lines) + 2  # the library list is not changed
 
 
-def test_neon_has_a_smaller_default_window_and_the_config_overrides_it():
+def test_660_nm_lines_are_in_ramanchada2():
+    assert 660 in rc2const.NEON_WL and len(rc2const.NEON_WL[660]) > 10
+
+
+def test_one_default_window_for_all_samples_and_the_config_overrides_it():
     config = {"templates": {"SET": {"find_kw": {"ne": {"wlen": 10, "width": 2}}}}}
     assert utils.get_config_findkw(config, "OTHER", "ne") == {"wlen": 50, "width": 1}
-    assert utils.get_config_findkw(config, "OTHER", "si") == {"wlen": 200, "width": 1}
+    assert utils.get_config_findkw(config, "OTHER", "si") == {"wlen": 50, "width": 1}
     assert utils.get_config_findkw(config, "SET", "ne") == {"wlen": 10, "width": 2}
 
 

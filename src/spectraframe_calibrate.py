@@ -2,14 +2,14 @@ from pathlib import Path
 import pandas as pd
 from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 from ramanchada2.protocols.calibration.serialization import export_cwa_x
-from ramanchada2.protocols.calibration.xcalibration import match_peaks, fit_peaks
+from ramanchada2.protocols.calibration.xcalibration import match_peaks, fit_peaks, exclude_reference_lines
 import ramanchada2.misc.constants as rc2const
 from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
 from plot_style import panel_figsize, COLORS
-from utils import (find_peaks, plot_si_peak, get_config_units, 
-                   load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_reference,
+from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile,
+                   load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_exclude,
                    init_logging, toc_heading, average_spe)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
@@ -161,8 +161,10 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         if laser_wl not in rc2const.NEON_WL:
             logger.warning(f"{key} {optical_path}: no reference Ne lines for {laser_wl} nm, not calibrated")
             continue
-        neon_wl = get_neon_reference(_config, key, laser_wl)
-        logger.debug(neon_wl)
+        neon_exclude = get_neon_exclude(_config, key)
+        # the reference lines the model is derived from, also used to match the calibrated Ne spectrum
+        neon_wl = exclude_reference_lines(rc2const.NEON_WL[laser_wl], neon_exclude, "nm", laser_wl)
+        logger.debug(f"{key} {optical_path}: Ne lines left out {neon_exclude}")
         # these are reference Ne peaks
 
         try:
@@ -181,7 +183,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
             model_neon1 = calmodel1.derive_model_curve(
                 spe=spe_neon,
-                ref=neon_wl,
+                ref=None,  # the Ne lines of ramanchada2 for this laser
+                exclude_lines=neon_exclude,
                 spe_units=_ne_units,
                 ref_units="nm",
                 find_kw=find_kw,
@@ -286,12 +289,12 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                 fit_peaks_kw=fit_peaks_kw,
                 should_fit=True,
                 name="Si calibration",
-                profile="Pearson4"
-                # profile="Gaussian"
+                profile=get_config_si_profile(_config, key)
             )
             ax.axvline(x=model_si.model, color=COLORS["reference"], linestyle='--', linewidth=1.0, label="Peak found {:.3f} nm".format(model_si.model))
             logger.info(model_si)
-            model_si.fit_res.plot(ax=ax, label="fitres",  linestyle='--')
+            plot_fit(model_si.fit_res, ax, linestyle='--')
+            ax.legend()
             # print("fit_res", model_si.fit_res)
             logger.debug(len(spe_sil_ne_calib.x))
             display(model_si.peaks)
@@ -322,7 +325,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                 traceback.print_exc()
 
             calmodel1.plot()
-        # let's check the Si peak with Pearson4 profile
+        # let's check the Si peak of the calibrated spectrum
         si_peak = 520.45
         spe_sil_calibrated = calmodel1.apply_calibration_x(spe_sil, spe_units=_si_units)
         #has_nan = np.any(np.isnan(spe_sil_calibrated.x))
@@ -330,7 +333,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         spe_test = spe_sil_calibrated.dropna().trim_axes(method='x-axis', boundaries=(si_peak-_w, si_peak+_w))
         # print(spe_test.x, spe_test.y)
         fitres, cand = find_peaks(spe_test,
-                                profile="Pearson4",
+                                profile=get_config_si_profile(_config, key),
                                 find_kw=get_config_findkw(_config, key, "si"),
                                 vary_baseline=False,
                                 prominence_coeff=get_config_prominence_coeff(_config, key, "si"))

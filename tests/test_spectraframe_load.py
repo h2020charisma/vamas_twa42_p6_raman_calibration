@@ -187,7 +187,7 @@ def test_merge_can_be_switched_off(load_stage):
 
 @pytest.mark.parametrize("offset", [0., -40.])
 def test_enlighten_file_is_read_from_the_processed_column(tmp_path, offset):
-    """The rows of unused pixels hide the header from ramanchada2, which took the pixels as intensity."""
+    """Regression test for ramanchada2 #257/#258: rows of unused pixels hid the header, the pixels were read as intensity."""
     x = 80 + 1.55 * np.arange(1960)
     y = 5000 * np.exp(-((x - 1085.9) / 5) ** 2) + offset
     lines = ["ENLIGHTEN Version,4.1.16", "Model,WP-785", "", "Pixel,Wavelength,Wavenumber,Processed", "0,784.94,-4.12,NA"]
@@ -203,5 +203,4 @@ def test_enlighten_file_is_read_from_the_processed_column(tmp_path, offset):
 def test_other_files_are_read_by_ramanchada2(tmp_path):
     path = tmp_path / "s.csv"
     np.savetxt(path, np.column_stack([X, RATE]), fmt="%.4f", delimiter=",", header="Raman_shift,Intensity", comments="")
-    assert utils.enlighten_columns(str(path)) is None
     np.testing.assert_allclose(utils.load_spectrum(str(path)).y, Spectrum.from_local_file(str(path)).y)

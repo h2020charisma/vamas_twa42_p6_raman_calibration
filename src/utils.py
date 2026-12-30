@@ -5,16 +5,15 @@ import inspect
 import os.path
 import json
 import pickle
-from ramanchada2.io.experimental.rc1_parser.txt_format_readers import readTXT
 from ramanchada2.spectrum import Spectrum, hdr_from_multi_exposure
 import matplotlib.pyplot as plt 
-from plot_style import apply_style, patch_spectrum_plot, patch_axes_grid, patch_twinx_grid, panel_figsize, COLORS, SEQUENTIAL_CMAP
+from plot_style import apply_style, patch_axes_grid, patch_twinx_grid, panel_figsize, COLORS, SEQUENTIAL_CMAP
 import numpy as np
 from sklearn.cluster import SpectralBiclustering
 from IPython.display import display, Markdown, HTML
 import re
 import ramanchada2.misc.constants as rc2const
-from ramanchada2.misc.utils.ramanshift_to_wavelength import _create_dict_for_laser
+from ramanchada2.spectrum.peaks.fit_peaks import available_models
 from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 from ramanchada2.protocols.calibration.ycalibration import (
     YCalibrationComponent, YCalibrationCertificate, CertificatesDict)
@@ -22,18 +21,11 @@ import logging
 import sys
 
 apply_style()
-patch_spectrum_plot()
 patch_axes_grid()
 patch_twinx_grid()
 
 
 logger = logging.getLogger(__name__)
-
-
-# ramanchada2 selects its Ne reference lines (nm) for 514, 532, 633 and 785 nm lasers.
-# Same line list and selection for 660 nm, until ramanchada2 includes it.
-rc2const.NEON_WL.setdefault(
-    660, _create_dict_for_laser(660, raman_range=(-500, 3500), peaks=rc2const.ne_peaks_cwa[0]))
 
 
 def load_config(path):
@@ -49,33 +41,9 @@ def get_enabled(key, _config):
         return True
 
 
-def enlighten_columns(fname):
-    """(x, y) column numbers of a Wasatch ENLIGHTEN .csv file, None for other files."""
-    if not str(fname).lower().endswith(".csv"):
-        return None
-    with open(fname, encoding="utf-8", errors="replace") as f:
-        if not f.readline().startswith("ENLIGHTEN Version"):
-            return None
-        for line in f:
-            names = [s.strip().lower() for s in line.split(",")]
-            if "wavenumber" in names and "processed" in names:
-                return names.index("wavenumber"), names.index("processed")
-    return None
-
-
 def load_spectrum(fname):
-    """Spectrum.from_local_file with the right columns for ENLIGHTEN files.
-
-    ramanchada2 (1.5.0) guesses the columns and takes the pixel number as intensity if the
-    mean of the spectrum is small or negative, e.g. after the dark has been subtracted, see
-    https://github.com/h2020charisma/ramanchada2/issues/257
-    """
-    spe = Spectrum.from_local_file(fname)
-    columns = enlighten_columns(fname)
-    if columns is None:
-        return spe
-    x, y, _ = readTXT(fname, *columns)
-    return Spectrum(x=x, y=y, metadata=spe.meta)
+    """Spectrum of a file, read by ramanchada2 (it finds the columns of ENLIGHTEN files since #258)."""
+    return Spectrum.from_local_file(fname)
 
 
 def load_spectrum_df(row):
@@ -239,9 +207,9 @@ def get_config_findkw(_config, key, tag="si"):
     """Peak finding options of a participant; wlen and width are in data points.
 
     Lines closer than about wlen are fitted together, and if such a fit does not
-    converge all of them are lost. Neon has many lines, so its default is smaller.
+    converge all of them are lost. One default (50) for all samples.
     """
-    default = {"wlen": 50 if tag == "ne" else 200, "width": 1}
+    default = {"wlen": 50, "width": 1}
     return _config.get("templates", {}).get(key, {}).get("find_kw", {}).get(tag, default)
 
 
@@ -250,11 +218,50 @@ def get_config_prominence_coeff(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("prominence_coeff", {}).get(tag, 3)
 
 
-def get_neon_reference(_config, key, laser_wl):
-    """Neon reference lines (nm) of ramanchada2 without those in "neon_exclude" (nm, within 0.05 nm)."""
-    exclude = _config.get("templates", {}).get(key, {}).get("neon_exclude", [])
-    return {nm: intensity for nm, intensity in rc2const.NEON_WL[laser_wl].items()
-            if not any(abs(nm - line) < .05 for line in exclude)}
+def get_config_si_profile(_config, key):
+    """Peak profile of the silicon fit: "si_profile" of the participant, Pearson4 if it is not set."""
+    profile = _config.get("templates", {}).get(key, {}).get("si_profile", "Pearson4")
+    if profile not in available_models:
+        raise ValueError(f"{key}: si_profile is {profile!r}, expected one of {available_models}")
+    return profile
+
+
+# sample tags of silicon: reference band 520.45 cm-1, fitted with the profile of get_config_si_profile
+SILICON_TAGS = ("Si", "S0B", "S0N", "S0P", "S1N")
+
+
+def verify_config_tag(tag):
+    """Configuration key of a sample tag for peak finding (silicon tags share "si")."""
+    return "si" if tag in SILICON_TAGS else tag.lower()
+
+
+def get_verify_find_kw(_config, key, tag):
+    """find_kw of the participant for verifying a sample (key "pst", "cal", "si"); {} if not set,
+    then the defaults of ramanchada2 apply."""
+    return dict(_config.get("templates", {}).get(key, {}).get("find_kw", {}).get(verify_config_tag(tag), {}))
+
+
+def get_verify_prominence_coeff(_config, key, tag):
+    """prominence_coeff of the participant for the sample; the prominence is this times the noise (MAD)
+    of each spectrum, calculated by ramanchada2 (match_peaks4analysis)."""
+    return get_config_prominence_coeff(_config, key, verify_config_tag(tag))
+
+
+MAX_MATCH_DISTANCE_CM1 = 10.0
+
+
+def get_max_match_distance(_config, key):
+    """Largest distance (cm-1) between a peak and its reference for a valid pair.
+
+    "max_match_distance" of the participant; 10 cm-1 if it is not set, null (None) for no bound.
+    """
+    return _config.get("templates", {}).get(key, {}).get("max_match_distance", MAX_MATCH_DISTANCE_CM1)
+
+
+def get_neon_exclude(_config, key):
+    """Neon reference lines (nm) left out of the calibration, "neon_exclude" of the participant;
+    passed to ramanchada2 as exclude_lines (None: no lines left out)."""
+    return _config.get("templates", {}).get(key, {}).get("neon_exclude") or None
 
 
 def get_skip_reason(_config, key, step="calibration"):
@@ -319,20 +326,46 @@ def paths_relative_to_root(df, root, columns=("file_name", "background_file", "f
     return shown
 
 
+def plot_fit(fitres, ax, name="Si fit", **kwargs):
+    """Plot fitted peaks and name the profile that was really fitted in the label of the line.
+
+    Returns the labelled line, None if nothing was fitted. The caller draws the legend.
+    """
+    before = len(ax.lines)
+    fitres.plot(ax=ax, **kwargs)
+    lines = ax.lines[before:]
+    if len(lines) == 0:
+        return None
+    profiles = {type(component).__name__.removesuffix("Model")
+                for group in fitres if len(group.params) > 0
+                for component in group.components if component.prefix != "bl_"}
+    lines[0].set_label(f"{name} ({', '.join(sorted(profiles))})")
+    return lines[0]
+
+
 def plot_si_peak(spe_sil, spe_sil_calibrated, fitres= None, ax=None):
     if ax is None:
         fig, ax1 = plt.subplots(1, 1, figsize=(15, 3.4), layout="constrained")
     else:
         ax1 = ax    
-    if fitres is not None:
-        df = fitres.to_dataframe_peaks()
+    fit_line = None
+    df = None if fitres is None else fitres.to_dataframe_peaks()
+    if df is not None and df.empty:  # no peak above the prominence, or too few points to fit
+        logger.warning("No Si peak found (see prominence_coeff and find_kw), only the spectra are plotted")
+    elif df is not None:
         df = df.sort_values(by="height", ascending=False)
-        # print("The Si peak of the calibrated spectrum (Pearson4)", df.iloc[0]["position"])
-        ax1.axvline(x=df.iloc[0]["position"], color=COLORS["reference"], linestyle=':', linewidth=1.2, label="Si peak {:.3f} cm⁻¹".format(df.iloc[0]["position"]))
+        main_peak = df.iloc[0]
+        # the peak maximum: "position" of Pearson4, "center" of the other profiles
+        position = main_peak["position"] if "position" in df.columns else main_peak["center"]
+        label = "Si peak {:.3f} cm⁻¹".format(position)
+        if "skew" in df.columns:  # Pearson4: asymmetry of the fitted peak
+            skew_err = main_peak.get("skew_stderr")  # None if the fit gives no errors
+            label += ", skew {:.2f} ± {:.2f}".format(main_peak["skew"], np.nan if skew_err is None else skew_err)
+        ax1.axvline(x=position, color=COLORS["reference"], linestyle=':', linewidth=1.2, label=label)
         ax_res = ax1.twinx()
         ax_res.grid(False)
         ax_res.spines["right"].set_visible(True)
-        fitres.plot(ax=ax_res, label="fit res", color=COLORS["neutral"])
+        fit_line = plot_fit(fitres, ax_res, color=COLORS["neutral"])
 
     spe_sil.plot(label="Si original", ax=ax1, color=COLORS["measured"])
     spe_sil_calibrated.plot(ax=ax1, label="Si calibrated", color=COLORS["calibrated"])
@@ -341,7 +374,10 @@ def plot_si_peak(spe_sil, spe_sil_calibrated, fitres= None, ax=None):
     ax1.set_xlim(520-50,520+50)
     # ax1.set_xlim(300, max(spe_sil.x))
     ax1.axvline(x=520.45, color=COLORS["fit"], linestyle='--', linewidth=1.0, label="Reference 520.45 cm⁻¹")
-    ax1.legend(loc="upper left")
+    handles, _ = ax1.get_legend_handles_labels()
+    if fit_line is not None:  # drawn on the second axis
+        handles.append(fit_line)
+    ax1.legend(handles=handles, loc="upper left")
 
 
 def plot_biclustering(pairwise_distances, identifiers, title='original',ax=None):
@@ -731,12 +767,17 @@ def load_ycalibration_models(laser_wl, optical_path, ycalmodel_path):
     return ycalmodels
 
 
-def trim_sample(spe, tag, boundaries):
-    """Spectral range used for a sample: around the Si peak, otherwise boundaries."""
-    if tag in ["S0N", "S0B", "Sil","S1N","S0P"]:
+def trim_sample(spe, tag, boundaries=None):
+    """Spectral range used for a sample: around the Si peak for silicon, otherwise boundaries
+    (cm-1; None: not cut), which come from the configuration, see get_boundaries.
+
+    The silicon window is needed because matching a single reference band to peaks of the whole
+    spectrum can pick a far peak; ramanchada2 should gate the candidates by max_distance
+    (then this window can go).
+    """
+    if tag in SILICON_TAGS or tag == "Sil":
         return spe.trim_axes(method='x-axis', boundaries=(520.45-100, 520.45 + 100))
-    else:
-        return spe.trim_axes(method='x-axis', boundaries=boundaries)
+    return spe if boundaries is None else spe.trim_axes(method='x-axis', boundaries=tuple(boundaries))
 
 
 def calibrate_sample(spe, calmodel, ycalmodel=None, spe_units="cm-1"):

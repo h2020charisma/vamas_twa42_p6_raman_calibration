@@ -122,6 +122,9 @@ tasks:
       interpolator: "{{interpolator}}"      
       # False: positions of the maxima, minutes instead of hours
       fit_peaks: "{{fit_ne_peaks}}"
+      # common grid for the similarity of spectra (cm-1, bins), the same for all participants
+      resample_range: [300, 3372]
+      resample_bins: 3072
     nbconvert_export_kwargs:
         # optionally hide the code from the report
         exclude_input: True            

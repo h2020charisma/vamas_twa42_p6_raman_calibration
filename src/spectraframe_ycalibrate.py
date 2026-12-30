@@ -76,7 +76,7 @@ def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
         for i, (cert, ycal) in enumerate(ycalmodels.items()):
             try:
                 _, spe_x, spe_xy = calibrate_sample(
-                    trim_sample(average_spe(rows, tag), tag, (100, 3500)), xcalmodel, ycal)
+                    average_spe(rows, tag), xcalmodel, ycal)
             except Exception:
                 traceback.print_exc()
                 continue

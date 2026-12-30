@@ -55,7 +55,7 @@ def get_reference_peaks(tag):
     """Reference bands (cm-1: weight) of a sample tag, None for other samples."""
     if tag in SILICON_TAGS:
         return SI_CM1
-    return {"PST": PST_CM1, "CAL": rc2const.calcite_cwa_dict}.get(tag, None)
+    return {pst_tag: PST_CM1, calcite_tag: rc2const.calcite_cwa_dict}.get(tag, None)
 
 def get_profile(tag, entry):
     return get_config_si_profile(_config, entry) if tag in SILICON_TAGS else "Gaussian"
@@ -291,23 +291,30 @@ else:
     toc_heading("Per optical path (robust mean / median / n):", "p")
     display(_per_op.unstack("before_after"))
 
-laser_spectra = {tag: spectra for tag, spectra in laser_spectra.items()
-                 if tag in LASER_COMPARISON and len({item[0] for item in spectra}) > 1}
-if laser_spectra:
+# the validation sample is paracetamol, validation_tag is the apap_tag of env.yaml
+laser_samples = {"pst_tag": pst_tag, "apap_tag": validation_tag, "calcite_tag": calcite_tag} if mode == "xy" else {}
+if laser_samples:
     toc_heading("Do the lasers agree after the intensity correction?", "h2")
     toc_heading("The relative intensity correction is needed especially to compare visible and NIR lasers "
                 "(CWA 18133, section 4). The same sample, measured with each laser: median (line) and middle "
                 "half (band) of the optical paths, before (top) and after (bottom) the correction. After it the "
                 "spectra should be closer to each other. They can not be equal: the scattering itself depends on "
                 "the laser wavelength, and for crystals such as calcite on orientation and polarization.", "p")
-for tag, spectra in laser_spectra.items():
-    toc_heading(LASER_COMPARISON[tag]["name"], "h3")
+for role, tag in laser_samples.items():
+    toc_heading(tag, "h3")
+    spectra = laser_spectra.get(tag, [])
+    lasers = sorted({item[0] for item in spectra})
+    if len(lasers) < 2:
+        found = f"only {lasers[0]} nm spectra" if lasers else "no spectra"
+        toc_heading(f"Not compared: {found} with the tag {tag} ({role}) and an intensity calibration.", "p")
+        logger.warning(f"{tag} ({role}): lasers not compared, {found}")
+        continue
     try:
-        plot_laser_comparison(spectra, tag)
+        plot_laser_comparison(spectra, role, tag)
         plt.show()
-        toc_heading(f"Band areas relative to {LASER_COMPARISON[tag]['reference'][0]}, median per laser. "
+        toc_heading(f"Band areas relative to {LASER_COMPARISON[role]['reference'][0]}, median per laser. "
                     "Only optical paths that cover the band are used.", "p")
-        display(laser_band_areas(spectra, tag).round(2))
+        display(laser_band_areas(spectra, role).round(2))
     except Exception as err:  # the comparison of the spectra goes on
         logger.exception(err)
 

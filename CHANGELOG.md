@@ -69,6 +69,10 @@ calibration settings, and a shared publication-style figure setup.
   before and after the correction, normalized to the same band.
 - **Comparison of the lasers** in the `calibration_verify` report for `xy`: polystyrene, paracetamol and
   calcite measured at 532 and 785 nm, before and after the intensity correction, with tables of band areas.
+- `calibration_verify` finds the reference bands of polystyrene and calcite by `pst_tag` and `calcite_tag` of
+  `env.yaml`; with other tags than `PST` and `CAL` these samples were left out of the peak matching.
+- The bands of polystyrene and calcite in `status_utils` come from ramanchada2. The calcite band at
+  711.95 cm⁻¹ (CWA 18133 Table 7) was 711.8 there.
 - **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
   no legend for more than 6 labs (only the worst points are labeled).
 - The similarity heatmaps keep the `YlGnBu` colormap.

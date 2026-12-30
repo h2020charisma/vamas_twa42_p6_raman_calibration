@@ -1,11 +1,15 @@
 """Verification of the calibration on PST/CAL/silicon: settings come from the config only."""
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import ramanchada2.misc.constants as rc2const  # noqa: E402
 import utils  # noqa: E402
+from calibration_plots import LASER_COMPARISON  # noqa: E402
 
 CONFIG = {"templates": {
     "P6_0401": {"prominence_coeff": {"ne": 30, "si": 30}, "max_match_distance": 10},
@@ -138,3 +142,45 @@ def test_plot_si_peak_without_a_fitted_peak():
     labels = [t.get_text() for t in ax.get_legend().get_texts()]
     assert "Si original" in labels and "Si calibrated" in labels
     assert not any(t.startswith("Si peak") for t in labels), labels
+
+
+def _part_of_the_stage(start, end, **names):
+    """Run a part of calibration_verify.py with the given globals."""
+    source = (Path(utils.__file__).parent / "calibration_verify.py").read_text(encoding="utf-8")
+    exec(source[source.index(start):source.index(end)], names)
+    return names
+
+
+def test_the_reference_bands_follow_the_tags_of_the_configuration():
+    names = _part_of_the_stage("SI_CM1 =", "def get_profile", rc2const=rc2const, SILICON_TAGS=utils.SILICON_TAGS,
+                               pst_tag="PS", calcite_tag="CALCITE")
+    find = names["get_reference_peaks"]
+    assert find("PS") == names["PST_CM1"] and find("CALCITE") == rc2const.calcite_cwa_dict
+    assert find("S0B") == {520.45: 1}
+    assert find("APAP") is None and find("PST") is None
+
+
+def _laser_section(mode, laser_spectra):
+    text, figures, tables, log = [], [], [], []
+    _part_of_the_stage(
+        "laser_samples =", 'labels = ["original"', mode=mode, laser_spectra=laser_spectra,
+        pst_tag="PS", validation_tag="PARA", calcite_tag="CALCITE", LASER_COMPARISON=LASER_COMPARISON,
+        toc_heading=lambda title, h="h3": text.append(title), display=tables.append,
+        plt=SimpleNamespace(show=lambda: None), logger=SimpleNamespace(warning=log.append, exception=log.append),
+        plot_laser_comparison=lambda spectra, role, tag: figures.append((role, tag)),
+        laser_band_areas=lambda spectra, role: pd.DataFrame({"after": [1.0]}))
+    return text, figures, tables, log
+
+
+def test_the_lasers_are_compared_for_the_tags_of_the_configuration():
+    both = [(532, None, None), (785, None, None)]
+    text, figures, tables, log = _laser_section("xy", {"PS": both, "PARA": both[:1], "S0B": both})
+    assert figures == [("pst_tag", "PS")] and len(tables) == 1
+    # a sample that can not be compared is reported, not left out
+    assert any("only 532 nm spectra with the tag PARA (apap_tag)" in line for line in text)
+    assert any("no spectra with the tag CALCITE (calcite_tag)" in line for line in text)
+    assert len(log) == 2
+
+
+def test_no_laser_comparison_without_intensity_correction():
+    assert _laser_section("x", {}) == ([], [], [], [])

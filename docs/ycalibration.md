@@ -143,7 +143,8 @@ Differences between the objectives are then not corrected.
 CWA 18133 has no verification step for the intensity correction, but names its purpose: to compare
 relative intensities, especially between visible and NIR lasers (section 4). The report of
 `calibration_verify` for `xy` shows this with polystyrene, paracetamol and calcite
-(`calibration_plots.plot_laser_comparison`, bands and ranges in `LASER_COMPARISON`):
+(`calibration_plots.plot_laser_comparison`). The samples are found by `pst_tag`, `apap_tag` and
+`calcite_tag` of `env.yaml`; the bands and ranges of each are in `LASER_COMPARISON`. It shows the
 median and middle half of the optical paths per laser, before and after the correction, and the band
 areas relative to a strong band near 1000 cm⁻¹ (`laser_band_areas`). The spectra should be closer to each
 other after the correction, but not equal: the scattering depends on the laser wavelength, more for bands

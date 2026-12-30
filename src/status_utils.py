@@ -6,16 +6,25 @@ import os
 
 import numpy as np
 import pandas as pd
+import ramanchada2.misc.constants as rc2const
 from ramanchada2.spectrum import Spectrum
 
 from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 from utils import (calibrate_sample, find_intensity_standards, get_config_units,
-                   load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample, MERGED)
+                   load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample, MERGED,
+                   SI_PEAK_CM1)
 
-# cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL)
+
+def reference_band(bands, near):
+    """Position (cm-1) of the band of a ramanchada2 reference list that is nearest to ``near``."""
+    return min(bands, key=lambda band: abs(band - near))
+
+
+# cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL). PST and CAL are the lists of ramanchada2, which has none for APAP
 REFERENCES = {
-    "S0B": [520.45], "S0N": [520.45], "CAL": [281.26, 711.8, 1085.9],
-    "PST": [620.9, 1001.4, 1031.8, 1602.3, 3054.3],
+    "S0B": [SI_PEAK_CM1], "S0N": [SI_PEAK_CM1],
+    "CAL": [reference_band(rc2const.calcite_cwa, near) for near in (281, 712, 1086)],
+    "PST": [reference_band(rc2const.PST_RS_dict, near) for near in (621, 1001, 1032, 1602, 3054)],
     "APAP": [390.9, 857.9, 1168.5, 1323.9, 1648.4, 2931.1],
 }
 SAMPLES = ["Neon", "S0B", "S0N", "CAL", "PST", "APAP", "TiPS_PS", "TiPS_Ti"]
@@ -28,10 +37,13 @@ READY, USABLE, NOT_READY, NOT_POSSIBLE = "data complete", "usable, with remarks"
 CALIBRATION_SAMPLES = [s for s in SAMPLES if not s.startswith("TiPS")]
 MIN_POWERS = 5  # CWA 18134, section 6.2
 MIN_USABLE_POWERS = 4  # twinning_min_powers of pipeline.twinning.yaml
-CALCITE = 1085.9
+CALCITE = reference_band(REFERENCES["CAL"], 1086)
+POLYSTYRENE = reference_band(REFERENCES["PST"], 1001)
+PARACETAMOL = reference_band(REFERENCES["APAP"], 858)
 # CWA 18133 Table 3: SNR = (S - B) / N of the peaks to be analysed
 SNR_MIN, SNR_IDEAL = 8, 100
-SNR_PEAKS = {"S0B": 520.45, "S0N": 520.45, "CAL": CALCITE, "PST": 1001.4, "APAP": 857.9, "TiPS_PS": 1001.4, "TiPS_Ti": 639.}
+SNR_PEAKS = {"S0B": SI_PEAK_CM1, "S0N": SI_PEAK_CM1, "CAL": CALCITE, "PST": POLYSTYRENE, "APAP": PARACETAMOL,
+             "TiPS_PS": POLYSTYRENE, "TiPS_Ti": 639.}
 FLAT = (1800, 2600)  # cm-1, none of the samples has peaks here
 NITROGEN = (2300, 2360)  # except for the air in the laser path
 
@@ -129,7 +141,7 @@ def corrected_pst_ratio(subtracted, calmodel, ycalmodel):
     _, xcal, xycal = calibrate_sample(spectra[0], calmodel, ycalmodel)
 
     def ratio(s):
-        a, b = (s.y[abs(s.x - v) < 8] for v in (1602.3, 1001.4))
+        a, b = (s.y[abs(s.x - v) < 8] for v in (reference_band(REFERENCES["PST"], 1602), POLYSTYRENE))
         return float(a.max() / b.max()) if len(a) and len(b) and b.max() != 0 else np.nan
     return ratio(xcal), ratio(xycal)
 

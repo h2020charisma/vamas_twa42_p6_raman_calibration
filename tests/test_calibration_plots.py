@@ -256,16 +256,16 @@ def _lasers(paths=3):
 
 
 def test_the_band_areas_show_if_the_lasers_agree():
-    table = cp.laser_band_areas(_lasers())
+    table = cp.laser_band_areas(_lasers(), "pst_tag")
     assert (table["optical paths"] == 3).all()
-    for band, shift in zip(cp.LASER_COMPARISON["PST"]["areas"], (1602.3, 3054.3)):
+    for band, shift in zip(cp.LASER_COMPARISON["pst_tag"]["areas"], (1602.3, 3054.3)):
         ratio = table.loc[(band, 785)] / table.loc[(band, 532)]
         assert ratio["before"] == pytest.approx(np.exp(-(shift - 1001.4) / 700), rel=0.02)
         assert ratio["after"] == pytest.approx(1)
 
 
 def test_the_lasers_are_compared_before_and_after_the_correction():
-    axes = cp.plot_laser_comparison(_lasers())
+    axes = cp.plot_laser_comparison(_lasers(), "pst_tag", "PST")
     assert axes.shape == (2, 2)
     peak = {(row, wl): _line(axes[row, 1], f"{wl} nm")[1].max() for row in (0, 1) for wl in (532, 785)}
     assert peak[0, 785] < 0.1 * peak[0, 532]
@@ -276,28 +276,28 @@ def test_the_lasers_are_compared_before_and_after_the_correction():
 def test_an_optical_path_that_does_not_cover_the_ch_bands_is_left_out_there():
     spectra = _lasers()
     spectra[-1] = (785, *(s.trim_axes(method="x-axis", boundaries=(200, 2000)) for s in spectra[-1][1:]))
-    labels = [line.get_label() for ax in cp.plot_laser_comparison(spectra)[1] for line in ax.lines]
+    labels = [line.get_label() for ax in cp.plot_laser_comparison(spectra, "pst_tag", "PST")[1] for line in ax.lines]
     assert labels == ["532 nm, median of 3", "785 nm, median of 3", "532 nm, median of 3", "785 nm, median of 2"]
-    table = cp.laser_band_areas(spectra)["optical paths"]
+    table = cp.laser_band_areas(spectra, "pst_tag")["optical paths"]
     assert table.loc[("C–H, 2800–3100 cm⁻¹", 785)] == 2
 
 
 def test_no_band_covered_gives_an_empty_table():
     x = np.arange(200.0, 900.0)
-    assert cp.laser_band_areas([(532, Spectrum(x=x, y=x), Spectrum(x=x, y=x))]).empty
+    assert cp.laser_band_areas([(532, Spectrum(x=x, y=x), Spectrum(x=x, y=x))], "pst_tag").empty
 
 
-@pytest.mark.parametrize("tag, panels", [("PST", 2), ("APAP", 2), ("CAL", 1)])
-def test_each_sample_has_its_own_bands(tag, panels):
-    sample = cp.LASER_COMPARISON[tag]
+@pytest.mark.parametrize("role, panels", [("pst_tag", 2), ("apap_tag", 2), ("calcite_tag", 1)])
+def test_each_sample_has_its_own_bands(role, panels):
+    sample = cp.LASER_COMPARISON[role]
     x = np.arange(200.0, 3300.0, 1.0)
     centers = [sample["band"]] + [np.mean(limits) for limits in sample["areas"].values()]
     y = sum(h * np.exp(-((x - c) / 5) ** 2) for c, h in zip(centers, (100, 20, 20, 20)))
     spectra = [(wl, Spectrum(x=x, y=y * np.exp(-x / decay)), Spectrum(x=x, y=y)) for wl, decay in ((532, 1e9), (785, 700))]
-    axes = cp.plot_laser_comparison(spectra, tag)
+    axes = cp.plot_laser_comparison(spectra, role, "any tag")
     assert axes.shape == (2, panels)
-    assert sample["name"] in axes[0, 0].get_title(loc="left")
-    table = cp.laser_band_areas(spectra, tag)
+    assert "any tag before" in axes[0, 0].get_title(loc="left")
+    table = cp.laser_band_areas(spectra, role)
     assert list(table.index) == [(band, wl) for band in sample["areas"] for wl in (532, 785)]
     after = table["after"].unstack()
     assert np.allclose(after[532], after[785])

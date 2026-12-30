@@ -6,6 +6,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import ramanchada2.misc.constants as rc2const
 from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 from ramanchada2.protocols.calibration.ycalibration import CertificatesDict, YCalibrationComponent
 from ramanchada2.spectrum import Spectrum
@@ -275,3 +276,11 @@ def test_status_names_the_standard_used(monkeypatch):
     monkeypatch.setattr(status_utils, "load_ycalibration_models", lambda *a: [_ycal(SRM), _ycal(NIR)])
     row = status_utils.optical_path_status(df, 785, "OP4", [NIR, SRM], "x", "y")
     assert f"{NIR}, {SRM} (used)" in row.values()
+
+
+def test_the_reference_bands_are_those_of_ramanchada2():
+    assert set(status_utils.REFERENCES["CAL"]) <= set(rc2const.calcite_cwa)
+    assert set(status_utils.REFERENCES["PST"]) <= set(rc2const.PST_RS_dict)
+    assert status_utils.REFERENCES["CAL"] == [281.26, 711.95, 1085.91]
+    assert status_utils.REFERENCES["PST"] == [620.9, 1001.4, 1031.8, 1602.3, 3054.3]
+    assert (status_utils.POLYSTYRENE, status_utils.PARACETAMOL) == (1001.4, 857.9)

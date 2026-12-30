@@ -13,7 +13,7 @@ import pandas as pd
 from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 
 from plot_style import COLORS, PALETTE
-from status_utils import intensity_factor
+from status_utils import CALCITE, PARACETAMOL, POLYSTYRENE, intensity_factor
 
 MEASURED, REFERENCE, CURVE = COLORS["measured"], COLORS["fit"], COLORS["reference"]
 LIGHT_GRID = dict(color="#e4e4e4", linewidth=0.5)  # the lines between the matched peaks stay visible
@@ -322,22 +322,25 @@ def plot_intensity_calibration(ycal, title=None, sample=None):
 
 
 LASER_COLORS = {532: PALETTE[5], 785: PALETTE[7]}
-# How a sample is compared between the lasers. All limits in cm-1.
-#   band: height 1 in the figure, a strong band near 1000 cm-1
+# How a sample is compared between the lasers, by its role in the configuration (pst_tag: polystyrene,
+# apap_tag: paracetamol, calcite_tag: calcite). The tags themselves come from the configuration.
+# All limits in cm-1.
+#   band: height 1 in the figure, a strong band near 1000 cm-1, from the reference lists of status_utils
 #   ranges: parts of the spectrum with bands, one panel each
 #   reference: limits of the area that the other band areas are divided by, and its name
-#   areas: they depend less on the spectral resolution than heights do
+#   areas: limits of the band areas; they depend less on the spectral resolution than heights do
 #   top: end of the intensity axis, for a sample whose other bands are much lower than the reference band
 LASER_COMPARISON = {
-    "PST": dict(name="Polystyrene", band=1001.4, ranges=((580, 1650), (2800, 3100)),
-                reference=("1001 + 1032 cm⁻¹", (985, 1045)),
-                areas={"1583 + 1602 cm⁻¹": (1560, 1625), "C–H, 2800–3100 cm⁻¹": (2800, 3100)}),
-    "APAP": dict(name="Paracetamol", band=857.9, ranges=((300, 1700), (2800, 3100)),
-                 reference=("858 cm⁻¹", (845, 870)),
-                 areas={"391 cm⁻¹": (375, 405), "1560–1650 cm⁻¹": (1540, 1670), "C–H, 2800–3100 cm⁻¹": (2800, 3100)}),
-    "CAL": dict(name="Calcite", band=1085.9, ranges=((250, 1800),), top=0.35,
-                reference=("1086 cm⁻¹", (1065, 1105)),
-                areas={"281 cm⁻¹": (260, 305), "712 cm⁻¹": (695, 730), "1749 cm⁻¹": (1735, 1765)}),
+    "pst_tag": dict(band=POLYSTYRENE, ranges=((580, 1650), (2800, 3100)),
+                    reference=("1001 + 1032 cm⁻¹", (985, 1045)),
+                    areas={"1583 + 1602 cm⁻¹": (1560, 1625), "C–H, 2800–3100 cm⁻¹": (2800, 3100)}),
+    "apap_tag": dict(band=PARACETAMOL, ranges=((300, 1700), (2800, 3100)),
+                     reference=("858 cm⁻¹", (845, 870)),
+                     areas={"391 cm⁻¹": (375, 405), "1560–1650 cm⁻¹": (1540, 1670),
+                            "C–H, 2800–3100 cm⁻¹": (2800, 3100)}),
+    "calcite_tag": dict(band=CALCITE, ranges=((250, 1800),), top=0.35,
+                        reference=("1086 cm⁻¹", (1065, 1105)),
+                        areas={"281 cm⁻¹": (260, 305), "712 cm⁻¹": (695, 730), "1749 cm⁻¹": (1735, 1765)}),
 }
 
 
@@ -349,16 +352,16 @@ def _on_grid(spe, lo, hi):
     return np.interp(x, spe.x, spe.y)
 
 
-def laser_band_areas(spectra, tag="PST"):
+def laser_band_areas(spectra, role):
     """Median band areas of a sample per laser, before and after the intensity correction.
 
     Args:
         spectra: list of (laser wavelength, spectrum before, spectrum after), one per optical path
-        tag: sample, a key of LASER_COMPARISON
+        role: of the sample, a key of LASER_COMPARISON
     Returns:
         DataFrame with one row per band and laser; "optical paths" are those that cover the band
     """
-    sample = LASER_COMPARISON[tag]
+    sample = LASER_COMPARISON[role]
     rows = []
     for laser_wl, *stages in spectra:
         for stage, spe in zip(("before", "after"), stages):
@@ -376,14 +379,14 @@ def laser_band_areas(spectra, tag="PST"):
     return table.loc[order].rename_axis(columns=None)
 
 
-def plot_laser_comparison(spectra, tag="PST"):
+def plot_laser_comparison(spectra, role, tag):
     """A sample measured with each laser, before and after the intensity correction.
 
     The line is the median of the optical paths with this laser, the band around it the middle half of
-    them, each spectrum with height 1 at the reference band. Arguments as for laser_band_areas. Returns
-    the axes, first row before, second row after.
+    them, each spectrum with height 1 at the reference band. Arguments as for laser_band_areas, and the
+    tag of the sample for the title. Returns the axes, first row before, second row after.
     """
-    sample = LASER_COMPARISON[tag]
+    sample = LASER_COMPARISON[role]
     ranges, band = sample["ranges"], sample["band"]
     fig, axes = plt.subplots(2, len(ranges), figsize=(7.2, 5), layout="constrained", sharex="col", sharey=True,
                              squeeze=False, width_ratios=[2.4, 1][:len(ranges)])
@@ -409,7 +412,7 @@ def plot_laser_comparison(spectra, tag="PST"):
             if ax.lines:
                 ax.legend(loc="upper right" if lo < 2000 else "upper left", fontsize=7)
         cut = f" (the band at {band:.0f} cm⁻¹ is cut off)" if "top" in sample else ""
-        axes[row, 0].set_title(f"({'ab'[row]}) {sample['name']} {stage} the intensity correction{cut}",
+        axes[row, 0].set_title(f"({'ab'[row]}) {tag} {stage} the intensity correction{cut}",
                                loc="left", fontsize=9)
         axes[row, 0].set_ylabel(f"Intensity, 1 at {band:.0f} cm⁻¹")
     axes[0, 0].set_ylim(-0.02 * min(top, sample.get("top", top)), sample.get("top", min(1.08 * top, 2.5)))

@@ -1,7 +1,7 @@
 import pandas as pd
 import os.path
 from pathlib import Path
-from calibration_plots import plot_intensity_calibration
+from calibration_plots import LASER_COMPARISON, plot_intensity_calibration
 from plot_style import panel_figsize, COLORS
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
@@ -58,18 +58,18 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
 
 def reference_band(tag):
     """Strongest band next to 1000 cm-1, where the factor is about 1."""
-    return {pst_tag: 1001.4, apap_tag: 857.9}[tag]
+    return {pst_tag: LASER_COMPARISON["pst_tag"]["band"], apap_tag: LASER_COMPARISON["apap_tag"]["band"]}[tag]
 
 
 def corrected_sample(op_data, xcalmodel, ycal):
     """Polystyrene, or paracetamol if it was not measured, for plot_intensity_calibration.
 
     Returns:
-        (name, reference band, x-calibrated, x- and y-calibrated) or None
+        (tag, reference band, x-calibrated, x- and y-calibrated) or None
     """
     if xcalmodel is None:
         return None
-    for tag, name in ((pst_tag, "Polystyrene"), (apap_tag, "Paracetamol")):
+    for tag in (pst_tag, apap_tag):
         spe = average_spe(op_data, tag)
         if spe is None:
             continue
@@ -78,7 +78,7 @@ def corrected_sample(op_data, xcalmodel, ycal):
         except Exception:
             traceback.print_exc()
             continue
-        return name, reference_band(tag), before, after
+        return tag, reference_band(tag), before, after
     return None
 
 

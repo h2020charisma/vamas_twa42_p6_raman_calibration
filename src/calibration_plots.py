@@ -10,6 +10,9 @@ from plot_style import COLORS
 
 MEASURED, REFERENCE, CURVE = COLORS["measured"], COLORS["fit"], COLORS["reference"]
 LIGHT_GRID = dict(color="#e4e4e4", linewidth=0.5)  # the lines between the matched peaks stay visible
+# True: the curve is dashed beyond the first and the last matched line, where it is extrapolated.
+# False: one solid line.
+DASHED_EXTRAPOLATION = True
 STEMS = 0.2  # length of the highest stem, as part of the wavelength range
 # unmatched first, the matched ones are drawn on top
 STATUS_STYLE = {
@@ -58,8 +61,19 @@ def _pairs(ax, x, y, used):
     ax.plot(x[~used], y[~used], "x", color=CURVE, markersize=5, zorder=3)
 
 
-def _curve(ax, x, y, bad, label=None):
-    ax.plot(x, y, color=CURVE, linewidth=1.0, label=label)
+def _curve(ax, x, y, bad, x_used, label=None):
+    style = dict(color=CURVE, linewidth=1.0)
+    if DASHED_EXTRAPOLATION and len(x_used):
+        lo, hi = x_used.min(), x_used.max()
+        inside = (x >= lo) & (x <= hi)
+        ax.plot(x[inside], y[inside], label=label, **style)
+        name = "extrapolated"
+        for part in (x <= lo, x >= hi):
+            if part.any():
+                ax.plot(x[part], y[part], linestyle=(0, (4, 3)), label=name, **style)
+                name = None  # one legend entry for both ends
+    else:
+        ax.plot(x, y, label=label, **style)
     if bad.any():
         ax.plot(x, np.where(bad, y, np.nan), color=COLORS["warn"], linewidth=2.5, label="non-monotonic")
 
@@ -91,7 +105,7 @@ def plot_matched_peaks(model_ne, ax, npoints=2000):
     grid = np.linspace(x_lo, x_hi, npoints)
     curve = np.asarray(model_ne.model(grid), dtype=float)
     bad, n_bad = decreasing_points(curve)
-    _curve(ax, grid, curve, bad)
+    _curve(ax, grid, curve, bad, x[used])
     _pairs(ax, x, y, used)
 
     _stems(ax, spe, spe_h, model_ne._match_status("spe", spe), MEASURED, y_base)
@@ -119,7 +133,7 @@ def plot_correction(model_ne, ax, npoints=2000):
     curve = np.asarray(model_ne.model(grid), dtype=float)
     degree = getattr(model_ne.model, "degree", None)
     ax.axhline(0, color=COLORS["neutral"], linewidth=0.6)
-    _curve(ax, grid, curve - grid, decreasing_points(curve)[0],
+    _curve(ax, grid, curve - grid, decreasing_points(curve)[0], x[used],
            label="calibration curve" if degree is None else f"polynomial degree {degree}")
     _pairs(ax, x, y - x, used)
     ax.grid(True, **LIGHT_GRID)
@@ -142,7 +156,7 @@ def plot_residuals(model_ne, ax):
         limit = 1.25 * np.abs(residuals[used]).max() or 1e-3
         ax.set_ylim(-limit, limit)
         outside = int((np.abs(residuals[~used]) > limit).sum())
-        note = f", {outside} rejected outside the scale" if outside else ""
+        note = f"\n{outside} rejected outside the scale" if outside else ""
         rms = np.sqrt(np.mean(residuals[used] ** 2))
         ax.set_title(f"Residuals: RMS {rms:.3f} nm, {used.sum()} pairs used{note}", fontsize=9)
     ax.grid(True, **LIGHT_GRID)
@@ -150,21 +164,34 @@ def plot_residuals(model_ne, ax):
     ax.set_ylabel("Reference − calibrated / nm")
 
 
-def plot_neon_calibration(model_ne, title=None):
+def plot_neon_calibration(model_ne, title=None, si_peak=None):
     """Figure with the matched peaks, the correction and the residuals of a Ne calibration.
 
-    No correction panel for measured positions in pixels: reference - measured has no meaning there.
+    ``si_peak`` (calibrated wavelength of the silicon peak, nm) is marked on the curve, and an empty
+    panel for the silicon spectrum is added. No correction panel for measured positions in pixels:
+    reference - measured has no meaning there. Returns the axes by name: "matches", "correction",
+    "residuals", "silicon".
     """
     pixel = model_ne.spe_units == "pixel"
     mosaic = [["matches", "residuals"]] if pixel else [["matches", "correction"], ["matches", "residuals"]]
-    fig, axes = plt.subplot_mosaic(mosaic, figsize=(10, 5), layout="constrained")
+    size = dict(figsize=(10, 5))
+    if si_peak is not None:
+        mosaic = [row + ["silicon"] for row in mosaic]
+        size = dict(figsize=(13, 5), width_ratios=[1.3, 1.1, 1])
+    fig, axes = plt.subplot_mosaic(mosaic, layout="constrained", **size)
     n_bad = plot_matched_peaks(model_ne, axes["matches"])
     if not pixel:
         plot_correction(model_ne, axes["correction"])
         axes["residuals"].sharex(axes["correction"])
     plot_residuals(model_ne, axes["residuals"])
+    if si_peak is not None:
+        ax = axes["matches"]
+        ax.axhline(si_peak, color=COLORS["neutral"], linewidth=0.9, linestyle=":")
+        ax.annotate(f"Si {si_peak:.3f} nm", (1, si_peak), xycoords=("axes fraction", "data"), xytext=(0, 2),
+                    textcoords="offset points", ha="right", va="bottom", fontsize=7, color=COLORS["neutral"])
+        axes["silicon"].grid(True, **LIGHT_GRID)
     if n_bad:
         title = f"{title or ''}  Number of non-monotonic points: {n_bad}".strip()
     if title:
         fig.suptitle(title)
-    return fig
+    return axes

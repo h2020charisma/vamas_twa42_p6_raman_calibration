@@ -48,6 +48,10 @@ def model():
     return _model()
 
 
+def _figure(*args, **kwargs):
+    return cp.plot_neon_calibration(*args, **kwargs)["matches"].figure
+
+
 def _markers(ax, color, marker):
     """Points drawn with this color and marker, as an array of (x, y)."""
     xy = [line.get_xydata() for line in ax.lines if line.get_color() == color and line.get_marker() == marker]
@@ -61,7 +65,7 @@ def _reject_first(model):
 
 
 def test_all_peaks_are_on_the_axes_and_the_matched_ones_on_the_curve(model):
-    ax = cp.plot_neon_calibration(model, title="P6 785nm OP1").axes[0]
+    ax = _figure(model, title="P6 785nm OP1").axes[0]
     x, y, used = cp.matched_pairs(model)
     assert used.sum() > 10
     measured = np.concatenate([_markers(ax, cp.MEASURED, m) for m in "ox"])
@@ -85,7 +89,7 @@ def test_a_line_leads_from_each_measured_peak_to_the_curve_and_to_its_reference_
 
 def test_a_rejected_pair_is_a_cross_in_all_panels():
     model = _reject_first(_model())
-    fig = cp.plot_neon_calibration(model)
+    fig = _figure(model)
     x, y, used = cp.matched_pairs(model)
     assert (~used).sum() >= 1
     for ax in fig.axes:
@@ -94,7 +98,7 @@ def test_a_rejected_pair_is_a_cross_in_all_panels():
 
 
 def test_correction_is_the_shift_and_the_residuals_are_what_is_left(model):
-    fig = cp.plot_neon_calibration(model)
+    fig = _figure(model)
     x, y, used = cp.matched_pairs(model)
     correction, residuals = (_markers(ax, cp.CURVE, "o") for ax in fig.axes[1:])
     assert np.median(correction[:, 1]) == pytest.approx(SHIFT, abs=0.05)
@@ -111,17 +115,46 @@ def test_a_far_rejected_pair_does_not_set_the_scale_of_the_residuals():
     assert "1 rejected outside the scale" in ax.get_title()
 
 
+def test_the_silicon_peak_is_marked_and_gets_its_own_panel(model):
+    axes = cp.plot_neon_calibration(model, si_peak=818.5)
+    assert set(axes) == {"matches", "correction", "residuals", "silicon"}
+    assert [818.5, 818.5] in [list(line.get_ydata()) for line in axes["matches"].lines]
+    assert "Si 818.500 nm" in [text.get_text() for text in axes["matches"].texts]
+    assert "silicon" not in cp.plot_neon_calibration(model)
+
+
 def test_pixels_have_no_correction_panel():
-    fig = cp.plot_neon_calibration(_model(units="pixel"))
+    fig = _figure(_model(units="pixel"))
     assert len(fig.axes) == 2
     assert "pixel" in fig.axes[0].get_xlabel() and "nm" in fig.axes[0].get_ylabel()
 
 
 @pytest.mark.parametrize("interpolator", ["poly", "pchip", "pchipinverse", "rbfinverse"])
 def test_other_interpolators(interpolator):
-    fig = cp.plot_neon_calibration(_model(interpolator=interpolator))
+    fig = _figure(_model(interpolator=interpolator))
     fig.canvas.draw()
     assert len(fig.axes) == 3
+
+
+def _dashed(line):
+    return line.get_linestyle() == "--"
+
+
+@pytest.mark.parametrize("dashed", [True, False])
+def test_the_extrapolated_part_is_dashed_and_can_be_switched_off(model, monkeypatch, dashed):
+    monkeypatch.setattr(cp, "DASHED_EXTRAPOLATION", dashed)
+    x, _, used = cp.matched_pairs(model)
+    lo, hi = x[used].min(), x[used].max()
+    for ax in _figure(model).axes[:2]:
+        curves = [line for line in ax.lines if line.get_color() == cp.CURVE and len(line.get_xdata()) > 1
+                  and line.get_marker() == "None"]
+        outside = [line for line in curves if _dashed(line)]
+        solid = np.concatenate([line.get_xdata() for line in curves if not _dashed(line)])
+        if dashed:
+            assert outside and solid.min() >= lo and solid.max() <= hi
+            assert all(line.get_xdata().max() <= lo or line.get_xdata().min() >= hi for line in outside)
+        else:
+            assert not outside and solid.max() > hi
 
 
 def test_a_decreasing_curve_is_reported(monkeypatch):
@@ -129,6 +162,6 @@ def test_a_decreasing_curve_is_reported(monkeypatch):
     curve = model.model
     lo, hi = min(model.spe_pos_dict), max(model.spe_pos_dict)
     monkeypatch.setattr(model, "model", lambda x: curve(x) - 40 * np.exp(-((x - (lo + hi) / 2) / 5) ** 2))
-    fig = cp.plot_neon_calibration(model, title="P6 785nm OP1")
+    fig = _figure(model, title="P6 785nm OP1")
     assert "Number of non-monotonic points" in fig._suptitle.get_text()
     assert cp.decreasing_points(np.array([0.0, 1, 2, 1.5, 3]))[0].tolist() == [False, False, True, True, False]

@@ -4,6 +4,7 @@ from IPython.display import display
 import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 import ramanchada2.misc.constants as rc2const
+from calibration_plots import plot_neon_calibration
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, SILICON_TAGS, find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, get_config_prominence_coeff, get_config_si_profile, plot_biclustering, plot_spectra_heatmaps)
@@ -60,13 +61,9 @@ def get_profile(tag, entry):
     return get_config_si_profile(_config, entry) if tag in SILICON_TAGS else "Gaussian"
 
 def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units=None):
-    fig, (ax, ax1, ax2) = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
     logger.debug(f"{modelfile} {tags}")
-    calmodel.components[0].model.plot(ax=ax)
-    fig.suptitle(f"[{entry}] {laser_wl}nm {optical_path}")
-    calmodel.plot(ax=ax1)
-    si_peak = calmodel.components[1].model
-    ax1.axvline(x=si_peak, color=COLORS["reference"], linestyle='--', linewidth=1.0, label="Si peak {:.3f} nm".format(si_peak))
+    axes = plot_neon_calibration(calmodel.components[0], title=f"[{entry}] {laser_wl}nm {optical_path}",
+                                 si_peak=calmodel.components[1].model)
     if spe_sils is not None:
         for spe_sil in spe_sils:
             sil_calibrated = calmodel.apply_calibration_x(spe_sil, spe_units=spe_units )
@@ -80,7 +77,11 @@ def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units
             except Exception as err:
                 fitres = None
                 logger.error(err)
-            plot_si_peak(spe_sil, sil_calibrated, fitres=fitres, ax=ax2)
+            plot_si_peak(spe_sil, sil_calibrated, fitres=fitres, ax=axes["silicon"])
+    legend = axes["silicon"].get_legend()
+    if legend is not None:  # below the plot, it covered the peak
+        axes["silicon"].legend(legend.legend_handles, [text.get_text() for text in legend.get_texts()],
+                               loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2, fontsize=7)
 
 
 def plot_distances(pairwise_distances, identifiers):
@@ -100,9 +101,9 @@ toc_heading(f"Comparison of {mode} calibrated spectra","h1")
 
 toc_heading("Calibration model diagnostics", "h2")
 
-toc_heading("Representative example of a calibration model fit for a given entry, laser wavelength, and optical path.","p")
-toc_heading("(Left panel) shows the individual component fit from the calibration model.","p")
-toc_heading("(Middle panel) displays the Ne peaks (reference and found), with a dashed vertical line marking the fitted silicon (Si) Raman peak position (in nm).","p")
+toc_heading("Calibration model fit for each entry, laser wavelength, and optical path.","p")
+toc_heading("(Left panel) shows the calibration curve with all measured (blue) and reference (red) Ne peaks and lines between the matched ones; the dotted line marks the fitted silicon (Si) Raman peak position (in nm).","p")
+toc_heading("(Middle panels) show the correction (reference − measured) and the residuals (reference − calibrated) of the matched Ne peaks.","p")
 toc_heading("(Right panel) overlays the Si reference spectrum before and after x-axis calibration, illustrating peak alignment and fit quality.","p")
 
 original = {}
@@ -143,7 +144,10 @@ for key in upstream["spectracal_*"].keys():
         if si_units == "cm-1":
             spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=(520.45-50, 520.45+50))
 
-        plot_model(calmodel, entry, laser_wl, optical_path, [spe_sil],spe_units=si_units )
+        try:
+            plot_model(calmodel, entry, laser_wl, optical_path, [spe_sil],spe_units=si_units )
+        except Exception as err:  # only a diagnostic figure, the verification goes on
+            logger.exception(err)
         fig, (ax, ax1, ax2, ax3) = plt.subplots(1, 4, figsize=panel_figsize(4, width=3.0), layout="constrained")
         _id = f"[{entry}] {laser_wl}nm {optical_path}"
         fig.suptitle(_id)

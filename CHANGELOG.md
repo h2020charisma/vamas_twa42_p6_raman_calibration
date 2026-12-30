@@ -57,7 +57,9 @@ calibration settings, and a shared publication-style figure setup.
   line with the non-monotonic part overlaid. The `spectraframe_load` figures stay full width.
 - **Neon calibration figure** (`src/calibration_plots.py`), instead of the two separate plots of
   the calibration curve: all measured and reference peaks with lines between the matched ones,
-  the correction (reference − measured) and the residuals (reference − calibrated).
+  the correction (reference − measured) and the residuals (reference − calibrated). The
+  extrapolated part of the curve is dashed (`DASHED_EXTRAPOLATION = False` switches it off).
+  The same figure, with the silicon peak, is in the `calibration_verify` reports.
   Tests: `tests/test_calibration_plots.py`.
 - **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
   no legend for more than 6 labs (only the worst points are labeled).

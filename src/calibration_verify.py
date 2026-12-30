@@ -4,7 +4,7 @@ from IPython.display import display
 import matplotlib.pyplot as plt
 from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 import ramanchada2.misc.constants as rc2const
-from calibration_plots import plot_neon_calibration
+from calibration_plots import LASER_COMPARISON, laser_band_areas, plot_laser_comparison, plot_neon_calibration
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, SILICON_TAGS, find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, get_config_prominence_coeff, get_config_si_profile, get_si_window, plot_biclustering, plot_spectra_heatmaps)
@@ -109,6 +109,7 @@ toc_heading("(Right panel) overlays the Si reference spectrum before and after x
 original = {}
 calibrated = {}
 
+laser_spectra = {}  # sample: list of (laser, spectrum before, spectrum after the intensity correction)
 matched_peaks = None
 for key in upstream["spectracal_*"].keys():
     
@@ -239,6 +240,9 @@ for key in upstream["spectracal_*"].keys():
                 spe_cal_resampled = spe_cal_resampled.normalize(
                     strategy=strategy)
                 
+                if ycalmodels is not None:
+                    laser_spectra.setdefault(tag, []).append((laser_wl, spe_xcalibrated, spe_calibrated))
+
                 if tag not in original:
                     original[tag] = {"y": [], "id": []}
                 original[tag]["y"].append(spe_resampled.y)
@@ -286,6 +290,26 @@ else:
         display(_worse)
     toc_heading("Per optical path (robust mean / median / n):", "p")
     display(_per_op.unstack("before_after"))
+
+laser_spectra = {tag: spectra for tag, spectra in laser_spectra.items()
+                 if tag in LASER_COMPARISON and len({item[0] for item in spectra}) > 1}
+if laser_spectra:
+    toc_heading("Do the lasers agree after the intensity correction?", "h2")
+    toc_heading("The relative intensity correction is needed especially to compare visible and NIR lasers "
+                "(CWA 18133, section 4). The same sample, measured with each laser: median (line) and middle "
+                "half (band) of the optical paths, before (top) and after (bottom) the correction. After it the "
+                "spectra should be closer to each other. They can not be equal: the scattering itself depends on "
+                "the laser wavelength, and for crystals such as calcite on orientation and polarization.", "p")
+for tag, spectra in laser_spectra.items():
+    toc_heading(LASER_COMPARISON[tag]["name"], "h3")
+    try:
+        plot_laser_comparison(spectra, tag)
+        plt.show()
+        toc_heading(f"Band areas relative to {LASER_COMPARISON[tag]['reference'][0]}, median per laser. "
+                    "Only optical paths that cover the band are used.", "p")
+        display(laser_band_areas(spectra, tag).round(2))
+    except Exception as err:  # the comparison of the spectra goes on
+        logger.exception(err)
 
 labels = ["original", f"{mode}-calibrated"]
 

@@ -138,6 +138,19 @@ Differences between the objectives are then not corrected.
 - **(c) Polystyrene** (paracetamol if there is no polystyrene) before and after the correction, both
   normalized to the band next to 1000 cm⁻¹, so that the change of the other bands is visible.
 
+## Do the lasers agree after the correction?
+
+CWA 18133 has no verification step for the intensity correction, but names its purpose: to compare
+relative intensities, especially between visible and NIR lasers (section 4). The report of
+`calibration_verify` for `xy` shows this with polystyrene, paracetamol and calcite
+(`calibration_plots.plot_laser_comparison`, bands and ranges in `LASER_COMPARISON`):
+median and middle half of the optical paths per laser, before and after the correction, and the band
+areas relative to a strong band near 1000 cm⁻¹ (`laser_band_areas`). The spectra should be closer to each
+other after the correction, but not equal: the scattering depends on the laser wavelength, more for bands
+at high Raman shift, and for crystals such as calcite on orientation and polarization. The relative
+intensities of polystyrene in CWA 18133 Table 8 (from ASTM E1840) are not used as a target, because they
+seem to have been measured without intensity correction (not checked in the ASTM standard itself).
+
 ## More than one intensity standard
 
 If an optical path has several standards (e.g. an LED and a NIST SRM),

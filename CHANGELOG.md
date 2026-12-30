@@ -67,6 +67,8 @@ calibration settings, and a shared publication-style figure setup.
   with twin axes: the certified curve, the measured standard and the curve fitted to it with the
   deviation (measured − fit), the correction factor, and polystyrene (paracetamol if there is none)
   before and after the correction, normalized to the same band.
+- **Comparison of the lasers** in the `calibration_verify` report for `xy`: polystyrene, paracetamol and
+  calcite measured at 532 and 785 nm, before and after the intensity correction, with tables of band areas.
 - **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
   no legend for more than 6 labs (only the worst points are labeled).
 - The similarity heatmaps keep the `YlGnBu` colormap.

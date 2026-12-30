@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 import traceback
 from calibration_plots import plot_neon_calibration
 from plot_style import panel_figsize, COLORS
-from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile,
+from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile, get_si_window,
                    load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_exclude,
                    init_logging, toc_heading, average_spe)
 from matched_peaks_analysis import (
@@ -112,9 +112,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         spe_sil.plot(ax=ax2, label=si_tag)
         ax2.set_xlabel(_si_units)
 
+        si_window = get_si_window(_config, key, optical_path)  # the same in calibration_verify.py
         if _si_units == "cm-1":
-            spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=(520.45-100, 520.45+100))
-           
+            spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=si_window)
 
         # remove pedestal
         spe_sil.y = spe_sil.y - np.min(spe_sil.y)
@@ -243,8 +243,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                 spe_sil_ne_calib.y_noise_MAD() * calmodel1.prominence_coeff
             )
 
-            lo_nm = shift_cm_1_to_abs_nm(520.45-100, laser_wl)
-            hi_nm = shift_cm_1_to_abs_nm(520.45+100, laser_wl)
+            lo_nm, hi_nm = (shift_cm_1_to_abs_nm(shift, laser_wl) for shift in si_window)
             si_peak_nm_left, si_peak_nm_right = sorted([lo_nm, hi_nm])
             spe_sil_ne_calib = clip_nm_window(spe_sil_ne_calib, si_peak_nm_left, si_peak_nm_right )
 
@@ -294,11 +293,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
             calmodel1.plot()
         # let's check the Si peak of the calibrated spectrum
-        si_peak = 520.45
         spe_sil_calibrated = calmodel1.apply_calibration_x(spe_sil, spe_units=_si_units)
         #has_nan = np.any(np.isnan(spe_sil_calibrated.x))
-        _w = 50
-        spe_test = spe_sil_calibrated.dropna().trim_axes(method='x-axis', boundaries=(si_peak-_w, si_peak+_w))
+        spe_test = spe_sil_calibrated.dropna().trim_axes(method='x-axis', boundaries=si_window)
         # print(spe_test.x, spe_test.y)
         fitres, cand = find_peaks(spe_test,
                                 profile=get_config_si_profile(_config, key),

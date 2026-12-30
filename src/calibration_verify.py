@@ -7,7 +7,7 @@ import ramanchada2.misc.constants as rc2const
 from calibration_plots import plot_neon_calibration
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, SILICON_TAGS, find_peaks, plot_si_peak, load_config, unicode_unit,
-                   get_config_findkw, get_config_prominence_coeff, get_config_si_profile, plot_biclustering, plot_spectra_heatmaps)
+                   get_config_findkw, get_config_prominence_coeff, get_config_si_profile, get_si_window, plot_biclustering, plot_spectra_heatmaps)
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
 import warnings
@@ -142,7 +142,7 @@ for key in upstream["spectracal_*"].keys():
             continue
         si_units = get_config_units(_config, key, tag="si")
         if si_units == "cm-1":
-            spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=(520.45-50, 520.45+50))
+            spe_sil = trim_sample(spe_sil, si_tag, si_window=get_si_window(_config, entry, optical_path))
 
         try:
             plot_model(calmodel, entry, laser_wl, optical_path, [spe_sil],spe_units=si_units )
@@ -169,7 +169,7 @@ for key in upstream["spectracal_*"].keys():
                     continue
                 # range of the sample: preprocess.trim_axes of the participant, otherwise what was measured
                 boundaries = get_boundaries(tag, optical_path, _config["templates"][entry])
-                spe = trim_sample(spe, tag, boundaries)
+                spe = trim_sample(spe, tag, boundaries, si_window=get_si_window(_config, entry, optical_path))
                 boundaries = tuple(resample_range)
 
                 logger.debug(f"{entry} {laser_wl} {optical_path} {tag} spe.y_noise_MAD() {spe.y_noise_MAD()}")

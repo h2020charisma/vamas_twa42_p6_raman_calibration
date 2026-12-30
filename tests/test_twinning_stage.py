@@ -254,7 +254,7 @@ def test_missing_ycalibration_is_reported(run_stage):
     assert "no y-calibration model" in row["reason"]
 
 
-@pytest.mark.parametrize("tag, lo, hi", [("TiPS_Ti", 300, 2000), ("S0N", 420.45, 620.45)])
+@pytest.mark.parametrize("tag, lo, hi", [("TiPS_Ti", 300, 2000), ("S0N", 470.45, 570.45)])
 def test_shared_calibration_steps(tag, lo, hi):
     """calibrate_sample is what calibration_verify.py and twinning.py both run."""
     cert = YCalibrationCertificate.load(532, CERT)

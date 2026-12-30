@@ -25,6 +25,39 @@ def test_find_kw_is_a_copy():
     assert CONFIG["templates"]["P6_0101"]["find_kw"]["pst"]["wlen"] == 100
 
 
+def test_silicon_is_verified_with_the_peak_options_of_the_calibration():
+    config = {"templates": {"A": {"find_kw": {"si": {"wlen": 30, "width": 2}}}, "B": {}}}
+    for key in ("A", "B"):
+        for tag in utils.SILICON_TAGS:
+            assert utils.get_verify_find_kw(config, key, tag) == utils.get_config_findkw(config, key, "si")
+    utils.get_config_findkw(config, "A", "si")["prominence"] = 5  # as the callers do
+    assert "prominence" not in utils.get_verify_find_kw(config, "A", "S0B")
+
+
+def test_si_window_from_the_config():
+    import pytest
+    config = {"templates": {"A": {"si_window": 100}, "B": {"si_window": {"optical_paths": {"OP1": 100}}},
+                            "C": {"si_window": 0}}}
+    wide, default = pytest.approx((420.45, 620.45)), pytest.approx((470.45, 570.45))
+    assert utils.get_si_window(config, "A", "OP2") == wide
+    assert utils.get_si_window(config, "B", "OP1") == wide
+    assert utils.get_si_window(config, "B", "OP2") == default
+    assert utils.get_si_window(config, "unknown", "OP1") == default
+    with pytest.raises(ValueError, match="si_window"):
+        utils.get_si_window(config, "C", "OP1")
+
+
+def test_trim_sample_uses_the_window_for_silicon_only():
+    from ramanchada2.spectrum import Spectrum
+    x = np.arange(100.0, 1000.0)
+    spe = Spectrum(x=x, y=np.ones_like(x))
+    ends = {tag: utils.trim_sample(spe, tag, (200, 900), si_window=(420.45, 620.45)).x[[0, -1]].tolist()
+            for tag in ("S0B", "PST")}
+    assert np.allclose(ends["S0B"], (420.45, 620.45), atol=2)
+    assert ends["PST"][0] < 202 and ends["PST"][1] > 898
+    assert np.allclose(utils.trim_sample(spe, "S0B").x[[0, -1]], (470.45, 570.45), atol=2)
+
+
 def test_prominence_coeff_of_the_tag_silicon_tags_use_si():
     assert utils.get_verify_prominence_coeff(CONFIG, "P6_0101", "PST") == 5
     for tag in ("Si", "S0B", "S0N"):

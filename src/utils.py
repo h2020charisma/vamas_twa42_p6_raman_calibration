@@ -210,7 +210,8 @@ def get_config_findkw(_config, key, tag="si"):
     converge all of them are lost. One default (50) for all samples.
     """
     default = {"wlen": 50, "width": 1}
-    return _config.get("templates", {}).get(key, {}).get("find_kw", {}).get(tag, default)
+    # a copy: the callers add the prominence of a spectrum to it
+    return dict(_config.get("templates", {}).get(key, {}).get("find_kw", {}).get(tag, default))
 
 
 def get_config_prominence_coeff(_config, key, tag="ne"):
@@ -230,14 +231,34 @@ def get_config_si_profile(_config, key):
 SILICON_TAGS = ("Si", "S0B", "S0N", "S0P", "S1N")
 
 
+SI_PEAK_CM1 = 520.45  # CWA 18133 Table 6
+SI_WINDOW_CM1 = 50.0
+
+
+def get_si_window(_config, key, optical_path):
+    """Range (cm-1) of the silicon spectrum for the laser zeroing and for its verification.
+
+    "si_window" of the participant is the distance to both sides of the band, 50 cm-1 if it is not
+    set: "si_window": 100 or, for one optical path, "si_window": {"optical_paths": {"OP1": 100}}.
+    """
+    window = _config.get("templates", {}).get(key, {}).get("si_window", SI_WINDOW_CM1)
+    if isinstance(window, dict):
+        window = window.get("optical_paths", {}).get(optical_path, SI_WINDOW_CM1)
+    if not window > 0:
+        raise ValueError(f"{key}: si_window is {window!r}, expected a positive number (cm-1)")
+    return SI_PEAK_CM1 - window, SI_PEAK_CM1 + window
+
+
 def verify_config_tag(tag):
     """Configuration key of a sample tag for peak finding (silicon tags share "si")."""
     return "si" if tag in SILICON_TAGS else tag.lower()
 
 
 def get_verify_find_kw(_config, key, tag):
-    """find_kw of the participant for verifying a sample (key "pst", "cal", "si"); {} if not set,
-    then the defaults of ramanchada2 apply."""
+    """find_kw of the participant for verifying a sample (key "pst", "cal"); {} if not set,
+    then the defaults of ramanchada2 apply. Silicon has the options of the laser zeroing."""
+    if tag in SILICON_TAGS:
+        return get_config_findkw(_config, key, "si")
     return dict(_config.get("templates", {}).get(key, {}).get("find_kw", {}).get(verify_config_tag(tag), {}))
 
 
@@ -767,16 +788,17 @@ def load_ycalibration_models(laser_wl, optical_path, ycalmodel_path):
     return ycalmodels
 
 
-def trim_sample(spe, tag, boundaries=None):
-    """Spectral range used for a sample: around the Si peak for silicon, otherwise boundaries
-    (cm-1; None: not cut), which come from the configuration, see get_boundaries.
+def trim_sample(spe, tag, boundaries=None, si_window=None):
+    """Spectral range used for a sample: si_window for silicon (see get_si_window; None: the
+    default one), otherwise boundaries (cm-1; None: not cut), which come from the configuration,
+    see get_boundaries.
 
     The silicon window is needed because matching a single reference band to peaks of the whole
     spectrum can pick a far peak; ramanchada2 should gate the candidates by max_distance
     (then this window can go).
     """
     if tag in SILICON_TAGS or tag == "Sil":
-        return spe.trim_axes(method='x-axis', boundaries=(520.45-100, 520.45 + 100))
+        return spe.trim_axes(method='x-axis', boundaries=si_window or get_si_window({}, None, None))
     return spe if boundaries is None else spe.trim_axes(method='x-axis', boundaries=tuple(boundaries))
 
 

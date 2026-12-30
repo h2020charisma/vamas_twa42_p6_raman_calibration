@@ -125,6 +125,19 @@ one of another optical path with the same laser wavelength and grating
 `standard_optical_path` in the exported `.json` name its optical path.
 Differences between the objectives are then not corrected.
 
+## Figure in the report
+
+`calibration_plots.plot_intensity_calibration` draws one figure per optical path and standard:
+
+- **(a) Intensity standard**: the certified curve, the measured standard (x-calibrated) and the curve
+  fitted to it, each on the same axis; below it measured − fit in % of the maximum, with its RMS. If
+  the fit failed, the figure says that the measured spectrum is interpolated.
+- **(b) Correction factor**: certified / fit, which is applied to the spectra, over certified /
+  measured of each point; 1 at 1000 cm⁻¹. Where the measured standard is close to zero the factor is
+  large, and noise is multiplied by it.
+- **(c) Polystyrene** (paracetamol if there is no polystyrene) before and after the correction, both
+  normalized to the band next to 1000 cm⁻¹, so that the change of the other bands is visible.
+
 ## More than one intensity standard
 
 If an optical path has several standards (e.g. an LED and a NIST SRM),

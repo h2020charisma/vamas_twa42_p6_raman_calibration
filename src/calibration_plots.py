@@ -1,12 +1,17 @@
-"""Diagnostic figure of the Ne wavelength calibration: which peaks are matched and how well the curve fits them.
+"""Figures of the calibrations: Ne wavelength calibration and relative intensity calibration.
 
-The peaks are drawn as in the Ne plot of ramanchada2 (``XCalibrationComponent.plot``): stems with
+``plot_neon_calibration`` shows which peaks are matched and how well the curve fits them. The peaks are drawn as in the Ne plot of ramanchada2 (``XCalibrationComponent.plot``): stems with
 normalized intensities, ● matched, × rejected as outlier, ○ not matched.
+
+``plot_intensity_calibration`` shows the measured intensity standard with the curve fitted to it, the
+correction factor and a sample before and after the correction.
 """
 import matplotlib.pyplot as plt
 import numpy as np
+from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 
 from plot_style import COLORS
+from status_utils import intensity_factor
 
 MEASURED, REFERENCE, CURVE = COLORS["measured"], COLORS["fit"], COLORS["reference"]
 LIGHT_GRID = dict(color="#e4e4e4", linewidth=0.5)  # the lines between the matched peaks stay visible
@@ -192,6 +197,123 @@ def plot_neon_calibration(model_ne, title=None, si_peak=None):
         axes["silicon"].grid(True, **LIGHT_GRID)
     if n_bad:
         title = f"{title or ''}  Number of non-monotonic points: {n_bad}".strip()
+    if title:
+        fig.suptitle(title)
+    return axes
+
+
+RAMAN_SHIFT = "Raman shift / cm⁻¹"
+FACTOR_TICKS = (0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000)
+
+
+def _panel(ax, letter, title):
+    ax.set_title(f"({letter}) {title}", loc="left", fontsize=9)
+    ax.grid(True, **LIGHT_GRID)
+
+
+def intensity_standard(ycal):
+    """Certified range of the measured standard: x, measured (maximum 1), fit and certified intensity.
+
+    The fit is None if it failed; the measured spectrum itself is interpolated then.
+    """
+    spe = ycal.spe if ycal.ref.raman_shift is None else ycal.spe.trim_axes(
+        method="x-axis", boundaries=ycal.ref.raman_shift)
+    x, y = np.asarray(spe.x, dtype=float), np.asarray(spe.y, dtype=float)
+    fit = None if isinstance(ycal.model, CustomPChipInterpolator) else np.asarray(ycal.model(x), dtype=float)
+    return x, y / np.max(np.abs(y)), fit, np.asarray(ycal.ref.Y(x), dtype=float)
+
+
+def plot_intensity_standard(ycal, ax, ax_deviation):
+    """Certified curve, measured standard and fit on one axis; measured - fit below."""
+    x, y, fit, certified = intensity_standard(ycal)
+    ax.plot(x, certified / certified.max(), "--", color=CURVE, linewidth=1.2,
+            label=f"certified ({ycal.ref.id.split('_', 1)[-1]})")
+    ax.plot(x, y, color=MEASURED, linewidth=0.8, alpha=0.7, label="measured")
+    if fit is None:
+        text = "fit failed, the measured spectrum is interpolated"
+    else:
+        order = ycal.ref.polynomial_order if ycal.fit_order is None else ycal.fit_order
+        name = "equation of the certificate" if order is None else f"polynomial degree {order}"
+        ax.plot(x, fit, color=COLORS["fit"], linewidth=1.3, label=f"fit, {name}")
+        deviation = 100 * (y - fit)
+        ax_deviation.plot(x, deviation, color=MEASURED, linewidth=0.7)
+        text = f"RMS {np.sqrt(np.mean(deviation ** 2)):.1f} %"
+    ax_deviation.axhline(0, color=COLORS["neutral"], linewidth=0.6)
+    ax_deviation.text(0.99, 0.95, text, transform=ax_deviation.transAxes, ha="right", va="top", fontsize=7)
+    low = min(0, y.min(), 0 if fit is None else fit.min())
+    ax.set_ylim(low - 0.02, 1.45)  # room for the legend
+    ax.set_ylabel("Normalized intensity")
+    ax.legend(loc="upper right", fontsize=7)
+    ax_deviation.set_ylabel("Meas. − fit\n/ % of max.", fontsize=8)
+    ax_deviation.set_xlabel(RAMAN_SHIFT)
+    ax_deviation.grid(True, **LIGHT_GRID)
+
+
+def plot_correction_factor(ycal, ax):
+    """The factor applied to the spectra, relative to 1000 cm-1, over the one of each measured point."""
+    x, y, fit, certified = intensity_standard(ycal)
+    with np.errstate(all="ignore"):
+        factor = np.asarray(intensity_factor(ycal, x), dtype=float)
+        if fit is not None:
+            at_1000 = float(ycal.ref.Y(1000.0)) / float(np.ravel(ycal.model(np.array([1000.0])))[0])
+            measured = np.where(y > 0, certified / y / at_1000, np.nan)
+            ax.plot(x, measured, color=MEASURED, linewidth=0.6, alpha=0.6, label="certified / measured")
+    factor[~(np.isfinite(factor) & (factor > 0))] = np.nan
+    ax.plot(x, factor, color=COLORS["fit"], linewidth=1.4,
+            label=f"certified / {'measured' if fit is None else 'fit'}")
+    ax.axhline(1, color=COLORS["neutral"], linewidth=0.6)
+    if np.isfinite(factor).any():
+        # a fit close to zero gives a pole, the axis ends at the last tick then
+        lo = max(0.8 * np.nanmin(factor), FACTOR_TICKS[0])
+        hi = min(1.3 * np.nanmax(factor), FACTOR_TICKS[-1])
+        if hi / lo > 8:
+            ax.set_yscale("log")
+            ticks = [t for t in FACTOR_TICKS if lo <= t <= hi]
+            ax.set_yticks(ticks, [f"{t:g}" for t in ticks])
+            ax.minorticks_off()
+        ax.set_ylim(lo, hi)
+    ax.set_ylabel("Factor, 1 at 1000 cm⁻¹")
+    ax.set_xlabel(RAMAN_SHIFT)
+    ax.legend(loc="upper left", fontsize=7)
+
+
+def plot_before_after(before, after, band, ax):
+    """A sample before and after the correction on one axis, both 1 at the band next to 1000 cm-1."""
+    top = 1.0
+    for spe, color, name in ((before, MEASURED, "before correction"), (after, COLORS["calibrated"], "after correction")):
+        near = spe.y[np.abs(spe.x - band) < 10]
+        height = near.max() if len(near) else 0
+        if not height > 0:
+            continue
+        ax.plot(spe.x, spe.y / height, color=color, linewidth=1.0, label=name)
+        top = max(top, np.nanmax(spe.y / height))
+    ax.set_ylim(-0.03, min(1.1 * top, 2.5))  # noise multiplied by a large factor can be higher
+    ax.set_ylabel("Relative intensity")
+    ax.set_xlabel(RAMAN_SHIFT)
+    if ax.lines:
+        ax.legend(loc="upper center", fontsize=7)
+
+
+def plot_intensity_calibration(ycal, title=None, sample=None):
+    """Figure of a relative intensity calibration: the standard, the correction factor and a sample.
+
+    ``sample`` is (name, reference band in cm-1, spectrum before, spectrum after); without it there is
+    no panel for it. Returns the axes by name: "standard", "deviation", "factor", "sample".
+    """
+    mosaic = [["standard", "factor"]] * 3 + [["deviation", "factor"]]
+    if sample is not None:
+        mosaic += [["sample", "sample"]] * 3
+    fig, axes = plt.subplot_mosaic(mosaic, figsize=(7.2, 3.6 if sample is None else 6), layout="constrained")
+    _panel(axes["standard"], "a", "Intensity standard")
+    axes["deviation"].sharex(axes["standard"])
+    axes["standard"].tick_params(labelbottom=False)
+    plot_intensity_standard(ycal, axes["standard"], axes["deviation"])
+    _panel(axes["factor"], "b", "Correction factor")
+    plot_correction_factor(ycal, axes["factor"])
+    if sample is not None:
+        name, band, before, after = sample
+        _panel(axes["sample"], "c", f"{name}, both normalized to the band at {band:.0f} cm⁻¹")
+        plot_before_after(before, after, band, axes["sample"])
     if title:
         fig.suptitle(title)
     return axes

@@ -1,7 +1,8 @@
 import pandas as pd
 import os.path
 from pathlib import Path
-from plot_style import panel_figsize, COLORS, combined_legend
+from calibration_plots import plot_intensity_calibration
+from plot_style import panel_figsize, COLORS
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
 from ramanchada2.protocols.calibration.ycalibration import (
@@ -55,6 +56,32 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
     return ycal, srm_calibrated
 
 
+def reference_band(tag):
+    """Strongest band next to 1000 cm-1, where the factor is about 1."""
+    return {pst_tag: 1001.4, apap_tag: 857.9}[tag]
+
+
+def corrected_sample(op_data, xcalmodel, ycal):
+    """Polystyrene, or paracetamol if it was not measured, for plot_intensity_calibration.
+
+    Returns:
+        (name, reference band, x-calibrated, x- and y-calibrated) or None
+    """
+    if xcalmodel is None:
+        return None
+    for tag, name in ((pst_tag, "Polystyrene"), (apap_tag, "Paracetamol")):
+        spe = average_spe(op_data, tag)
+        if spe is None:
+            continue
+        try:
+            _, before, after = calibrate_sample(spe, xcalmodel, ycal)
+        except Exception:
+            traceback.print_exc()
+            continue
+        return name, reference_band(tag), before, after
+    return None
+
+
 def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
     """Correction curves and corrected samples of all standards of one optical path."""
     fig, axes = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.4), layout="constrained")
@@ -71,8 +98,7 @@ def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
         rows = op_data.loc[op_data["sample"] == tag]
         if rows.empty or xcalmodel is None:
             continue
-        # strongest band next to 1000 cm-1, where the factor is about 1
-        band = {pst_tag: 1001.4, apap_tag: 857.9}[tag]
+        band = reference_band(tag)
         for i, (cert, ycal) in enumerate(ycalmodels.items()):
             try:
                 _, spe_x, spe_xy = calibrate_sample(
@@ -140,12 +166,6 @@ def main(df, calmodel_path, config):
                 continue  # no x-calibration, there is nothing to correct
             else:
                 logger.info(f"{laser_wl} {optical_path} {cert} measured on {srm_optical_path} (same laser and grating)")
-            fig, axes = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
-            for i in [0, 1, 2]:
-                axes[i].set_xlabel('Raman shift / cm⁻¹')
-            axes[0].set_title(f"[{key}] {laser_wl}nm {optical_path}"
-                              + ("" if srm_optical_path == optical_path else f", standard of {srm_optical_path}"))
-            certs[cert].plot(ax=axes[0], color=COLORS["neutral"])
             srm_spe = standards[cert]["spectrum"]
             try:
                 xcalmodel = load_calibration_model(laser_wl, srm_optical_path, calmodel_path)
@@ -157,7 +177,7 @@ def main(df, calmodel_path, config):
             # No savgol pre-smoothing: YCalibrationComponent now fits the measured
             # reference with the certificate's own functional form, which denoises
             # analytically (and does not distort the amplitude as smoothing did).
-            ycal, srm_calibrated = create_ycal(
+            ycal, _ = create_ycal(
                 srm_spe, xcalmodel=xcalmodel, cert_srm=certs[cert], window_length=0)
             # save y model
             with open(os.path.join(product["ycalmodels"],
@@ -177,25 +197,13 @@ def main(df, calmodel_path, config):
                 )
             except Exception:
                 traceback.print_exc()
-        
-            srm_spe.plot(ax=axes[0].twinx(), label='measured')
-            srm_calibrated.plot(ax=axes[0].twinx(),
-                                color='green', fmt='--')
-            for index, tag in enumerate([pst_tag, apap_tag]):
-                matching_row = op_data.loc[(op_data["sample"] == tag)]
-                if matching_row.empty:
-                    continue
-                axes[index+1].set_title(tag)                
-                spe_to_correct = average_spe(matching_row, tag)
-                spe_to_correct = spe_to_correct.trim_axes(method="x-axis", boundaries=certs[cert].raman_shift)
-                spe_to_correct.plot(ax=axes[index+1], label='original')
-                spe_to_correct = spe_to_correct.subtract_baseline_rc1_snip(niter=40)
-                spe_to_correct.plot(ax=axes[index+1],  fmt='--', color = "green", label='baseline')
 
-                spe_ycalibrated = ycal.process(spe_to_correct)
-                spe_ycalibrated.plot(ax=axes[index+1].twinx(), fmt='--', color='orange', label='y-calibrated')
-            for _ax in axes:
-                combined_legend(_ax)
+            title = f"[{key}] {laser_wl}nm {optical_path}"
+            if srm_optical_path != optical_path:
+                title += f", standard of {srm_optical_path}"
+            plot_intensity_calibration(ycal, title, corrected_sample(
+                op_data, load_calibration_model(laser_wl, optical_path, calmodel_path), ycal))
+            plt.show()
         if ycalmodels:
             tables.append(report_standards(
                 op_data, laser_wl, optical_path, load_calibration_model(laser_wl, optical_path, calmodel_path),

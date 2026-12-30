@@ -63,6 +63,10 @@ calibration settings, and a shared publication-style figure setup.
   extrapolated part of the curve is dashed (`DASHED_EXTRAPOLATION = False` switches it off).
   The same figure, with the silicon peak, is in the `calibration_verify` reports.
   Tests: `tests/test_calibration_plots.py`.
+- **Relative intensity calibration figure** in the `spectracaly` reports, instead of the three panels
+  with twin axes: the certified curve, the measured standard and the curve fitted to it with the
+  deviation (measured − fit), the correction factor, and polystyrene (paracetamol if there is none)
+  before and after the correction, normalized to the same band.
 - **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
   no legend for more than 6 labs (only the worst points are labeled).
 - The similarity heatmaps keep the `YlGnBu` colormap.

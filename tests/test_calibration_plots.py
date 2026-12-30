@@ -1,4 +1,4 @@
-"""The figure with the matched Ne peaks, the correction and the residuals (calibration_plots.py)."""
+"""The figures of the Ne calibration and of the relative intensity calibration (calibration_plots.py)."""
 import sys
 from pathlib import Path
 
@@ -12,6 +12,8 @@ import pytest  # noqa: E402
 import ramanchada2.misc.constants as rc2const  # noqa: E402
 from ramanchada2.misc.utils.ramanshift_to_wavelength import abs_nm_to_shift_cm_1  # noqa: E402
 from ramanchada2.protocols.calibration.calibration_model import CalibrationModel  # noqa: E402
+from ramanchada2.protocols.calibration.ycalibration import (  # noqa: E402
+    YCalibrationCertificate, YCalibrationComponent)
 from ramanchada2.spectrum import Spectrum  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -165,3 +167,77 @@ def test_a_decreasing_curve_is_reported(monkeypatch):
     fig = _figure(model, title="P6 785nm OP1")
     assert "Number of non-monotonic points" in fig._suptitle.get_text()
     assert cp.decreasing_points(np.array([0.0, 1, 2, 1.5, 3]))[0].tolist() == [False, False, True, True, False]
+
+
+def _ycal(cert="NIST532_SRM2242a", response=lambda x: np.exp(-x / 1500), **kwargs):
+    """Intensity standard measured (1000 counts) by an instrument with this response."""
+    certificate = YCalibrationCertificate.load(532, cert)
+    x = np.arange(100.0, 4000.0, 2.0)
+    y = np.asarray(certificate.Y(x), dtype=float) * response(x)
+    y = 1000 * y / y.max() + np.random.default_rng(1).normal(0, 2, len(x))
+    return YCalibrationComponent(532, Spectrum(x=x, y=y), certificate, **kwargs)
+
+
+def _line(ax, label):
+    return next(line for line in ax.lines if line.get_label().startswith(label)).get_xydata().T
+
+
+def _sample(ycal):
+    x = np.arange(200.0, 3400.0, 1.0)
+    y = 1 + sum(h * np.exp(-((x - c) / 5) ** 2) for c, h in ((1001.4, 100), (1602.3, 30)))
+    before = Spectrum(x=x, y=y)
+    return "Polystyrene", 1001.4, before, ycal.process(before)
+
+
+def test_intensity_standard_is_shown_with_its_fit_on_one_axis():
+    ycal = _ycal()
+    axes = cp.plot_intensity_calibration(ycal, title="P6 532nm OP1")
+    assert set(axes) == {"standard", "deviation", "factor"}
+    assert len(axes["standard"].figure.axes) == 3  # no twin axes
+    x, measured = _line(axes["standard"], "measured")
+    lo, hi = ycal.ref.raman_shift
+    assert lo <= x.min() and x.max() <= hi
+    assert np.allclose(_line(axes["standard"], "fit, equation of the certificate")[1], ycal.model(x))
+    assert _line(axes["standard"], "certified (SRM2242a)")[1].max() == pytest.approx(1) == measured.max()
+    deviation = axes["deviation"].lines[0].get_ydata()
+    assert np.allclose(deviation, 100 * (measured - ycal.model(x)))
+    assert axes["deviation"].texts[0].get_text() == f"RMS {np.sqrt(np.mean(deviation ** 2)):.1f} %"
+
+
+def test_the_factor_is_the_applied_one_and_follows_the_measured_points():
+    ycal = _ycal()
+    axes = cp.plot_intensity_calibration(ycal)
+    x, factor = _line(axes["factor"], "certified / fit")
+    assert np.interp(1000, x, factor) == pytest.approx(1, abs=1e-3)
+    ones = Spectrum(x=x, y=np.ones(len(x)))
+    applied = ycal.process(ones).y
+    middle = (x > 500) & (x < 2500)
+    assert np.allclose((applied / np.interp(1000, x, applied))[middle], factor[middle], rtol=1e-3)
+    assert np.median(np.abs(_line(axes["factor"], "certified / measured")[1] / factor - 1)[middle]) < 0.03
+
+
+def test_a_failed_fit_is_named_and_not_drawn():
+    axes = cp.plot_intensity_calibration(_ycal(model_method="pchip"))
+    assert not any(line.get_label().startswith("fit") for line in axes["standard"].lines)
+    assert "interpolated" in axes["deviation"].texts[0].get_text()
+    assert [line.get_label() for line in axes["factor"].lines][0] == "certified / measured"
+
+
+def test_the_sample_is_normalized_to_the_same_band_before_and_after():
+    ycal = _ycal()
+    axes = cp.plot_intensity_calibration(ycal, sample=_sample(ycal))
+    ratios = []
+    for name in ("before", "after"):
+        x, y = _line(axes["sample"], name)
+        assert y[np.abs(x - 1001.4) < 10].max() == pytest.approx(1)
+        ratios.append(y[np.abs(x - 1602.3) < 10].max())
+    # the response decreases with the Raman shift, so the correction raises the band at 1602 cm-1
+    assert ratios[1] / ratios[0] == pytest.approx(np.exp(601 / 1500), rel=0.05)
+
+
+def test_a_fit_that_goes_through_zero_keeps_the_scale_of_the_factor_readable():
+    ycal = _ycal(response=lambda x: np.exp(-(x / 900) ** 2))
+    axes = cp.plot_intensity_calibration(ycal, sample=_sample(ycal))
+    axes["factor"].figure.canvas.draw()
+    lo, hi = axes["factor"].get_ylim()
+    assert 0 < lo < 1 < hi <= 1000 and axes["factor"].get_yscale() == "log"

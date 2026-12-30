@@ -20,6 +20,8 @@ calibration settings, and a shared publication-style figure setup.
     `processed_{fit_ne_peaks}_{match_mode}_{interpolator}/twinning/{xy,x}/`.
   - Figures after CWA 18134 Figures 7 and 8 (`twinning_plots.py`): spectra before and after the
     baseline removal, before and after the CF, power regression lines with the verification.
+  - The baseline is removed once, after the calibration and the normalization (section 6.3), with
+    the same criterion for all instruments; ALS or SNIP, configured with `twinning_baseline`.
   - Files that can not be used (maps, missing files) are named in one line per participant, with a
     warning only if no spectrum is left at a laser power. ASCII exports of WITec are read.
   - Tests: `tests/test_twinning.py`, `tests/test_twinning_stage.py`.
@@ -43,6 +45,8 @@ calibration settings, and a shared publication-style figure setup.
 
 ### Changed
 
+- **Relative intensity calibration**: the factor is applied to the measured intensities, as in CWA 18133
+  section 7. The baseline is removed after it, not before it.
 - **Loading**
   - Counts-per-second intensities and 660 nm lasers are supported.
   - `preprocess.trim_axes` is applied when spectra are loaded; a trim range per sample is allowed.

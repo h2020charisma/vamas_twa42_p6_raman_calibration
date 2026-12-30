@@ -215,7 +215,7 @@ def test_figures_do_not_warn(run_stage, tmp_path):
 
     with warnings.catch_warnings():
         warnings.simplefilter("error", UserWarning)
-        product = run_stage(POWERS, mode="xy", sample_tags=["PST"])
+        product = run_stage(POWERS, mode="xy", sample_tags=["PST"], response=True)
     (row,) = pd.read_csv(product["results"]).to_dict("records")
     assert row["verdict"] == "PASS", row["reason"]
     assert any(p.stem.endswith("_PST") for p in Path(product["plots"]).glob("*.png"))
@@ -275,7 +275,7 @@ def test_ycalibration_removes_a_difference_in_spectral_response(run_stage):
     assert q["x"]["rrb_cm1"] == 144 and pd.isna(q["x"]["ycal_ref"])
     assert q["xy"]["rrb_cm1"] == 638 and q["xy"]["ycal_ref"] == q["xy"]["ycal_twin"] == CERT
     assert q["xy"]["range_lo_cm1"] >= 150, "outside the certified range"
-    assert q["xy"]["Q_HI_mean"] > 0.97 > 0.93 > q["x"]["Q_HI_mean"]
+    assert q["xy"]["Q_HI_mean"] > 0.97 > 0.95 > q["x"]["Q_HI_mean"]
 
 
 def test_band_outside_the_certified_range_is_refused(run_stage):
@@ -304,7 +304,34 @@ def test_shared_calibration_steps(tag, lo, hi):
     assert np.array_equal(raw.y, before), "the input spectrum must not change"
     assert prepared.x[[0, -1]] == pytest.approx([lo, hi], abs=3)
     assert abs(np.median(prepared.y)) < 5 and prepared.y.max() > 900
-    assert np.array_equal(calibrated.y, ycalmodel.process(xcal).y)
+    # CWA 18133 section 7: the factor is applied to the measured intensities, the baseline is removed after it
+    _, xcal, calibrated = utils.calibrate_sample(
+        utils.trim_sample(raw, tag, (300, 2000)), _IdentityCalmodel(), ycalmodel, baseline=False)
+    assert np.array_equal(calibrated.y, utils.without_zero_ends(ycalmodel.process(xcal)).y)
+    assert xcal.y.min() == 0 and np.median(xcal.y) > 0.5
+
+
+def test_factor_is_applied_to_the_spectrum_with_its_baseline():
+    """A background with the shape of the sensitivity is flat after the correction, not before it."""
+    cert = YCalibrationCertificate.load(532, CERT)
+    ycalmodel = YCalibrationComponent(532, Spectrum(x=X, y=cert.Y(X)), cert)
+    seen = []
+
+    class Ycal:
+        ref = cert
+
+        def process(self, spe):
+            seen.append(spe.y.copy())
+            return ycalmodel.process(spe)
+
+    raw = Spectrum(x=X, y=500 + 400 * np.sin(X / 700))
+    utils.calibrate_sample(utils.trim_sample(raw, "PST", (300, 2000)), _IdentityCalmodel(), Ycal())
+    assert np.ptp(seen[0]) > 250, "the baseline was removed before the y-calibration"
+
+
+def test_points_without_factor_are_cut_only_at_the_ends():
+    spe = utils.without_zero_ends(Spectrum(x=np.arange(7.0), y=np.array([0, 0, 3, 0, 5, 1, 0.0])))
+    assert list(spe.x) == [2, 3, 4, 5] and list(spe.y) == [3, 0, 5, 1]
 
 
 @pytest.mark.parametrize("mode", ["x", "xy"])

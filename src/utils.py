@@ -885,28 +885,45 @@ def trim_sample(spe, tag, boundaries=None, si_window=None, silicon=SILICON_TAGS)
     return spe if boundaries is None else spe.trim_axes(method='x-axis', boundaries=tuple(boundaries))
 
 
-def calibrate_sample(spe, calmodel, ycalmodel=None, spe_units="cm-1"):
-    """Baseline, x-calibration and (with ycalmodel) y-calibration of a trimmed spectrum.
+def calibrate_sample(spe, calmodel, ycalmodel=None, spe_units="cm-1", baseline=True):
+    """x-calibration and (with ycalmodel) y-calibration of a trimmed spectrum.
 
-    Shared by calibration_verify.py and twinning.py. Modifies spe.y.
+    Shared by calibration_verify.py, spectraframe_ycalibrate.py and twinning.py. Modifies spe.y.
+
+    As in CWA 18133 section 7 the measured intensities, only without pedestal (section 5.3), are
+    multiplied by the intensity factor after the x-calibration. The baseline is not part of the
+    calibration: it is removed from the results, for the comparison and the peaks.
+    baseline=False: it is kept, CWA 18134 removes it later (section 6.3).
 
     Returns:
-        (baseline subtracted, x-calibrated, calibrated) spectra; the last two are
-        the same if there is no ycalmodel.
+        (original, x-calibrated, calibrated) spectra; the last two are the same if there is no ycalmodel.
     """
+    def finished(spectrum):
+        return spectrum.subtract_baseline_rc1_snip(niter=40) if baseline else spectrum
+
     # remove pedestal
     spe.y = spe.y - np.min(spe.y)
-    # remove baseline
-    spe = spe.subtract_baseline_rc1_snip(niter=40)
-    # x calibration
+    # the x-calibration does not change the intensities: the baseline is the same before and after it
     spe_xcalibrated = calmodel.apply_calibration_x(spe, spe_units=spe_units)
-    # y calibration
     if ycalmodel is None:
-        spe_calibrated = spe_xcalibrated
-    else:
-        spe_xcalibrated = spe_xcalibrated.trim_axes(method="x-axis", boundaries=ycalmodel.ref.raman_shift)
-        spe_calibrated = ycalmodel.process(spe_xcalibrated)
-    return spe, spe_xcalibrated, spe_calibrated
+        spe_xcalibrated = finished(spe_xcalibrated)
+        return finished(spe), spe_xcalibrated, spe_xcalibrated
+    certified = ycalmodel.ref.raman_shift
+    spe_calibrated = without_zero_ends(ycalmodel.process(spe_xcalibrated.trim_axes(method="x-axis", boundaries=certified)))
+    return (finished(spe), finished(spe_xcalibrated).trim_axes(method="x-axis", boundaries=certified),
+            finished(spe_calibrated))
+
+
+def without_zero_ends(spe):
+    """Without the points at both ends where the y-calibration has no factor and gives 0.
+
+    They would hold down the baseline next to them.
+    """
+    measured = np.flatnonzero(spe.y != 0)
+    if len(measured) == 0:
+        return spe
+    keep = slice(measured[0], measured[-1] + 1)
+    return Spectrum(x=spe.x[keep], y=spe.y[keep], metadata=spe.meta)
 
 
 def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):

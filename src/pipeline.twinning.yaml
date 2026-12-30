@@ -90,6 +90,7 @@ tasks:
       sample_tags: "{{twinning_samples}}"
       boundaries: "{{twinning_boundaries}}"
       min_powers: "{{twinning_min_powers}}"
+      baseline: "{{twinning_baseline}}"
       reference_optical_paths: "{{twinning_reference_optical_paths}}"
       power_pairing: "{{twinning_power_pairing}}"
       power_tolerance: "{{twinning_power_tolerance}}"

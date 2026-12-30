@@ -25,7 +25,7 @@ from IPython.display import Image, Markdown, display
 from ramanchada2.protocols.spectraframe import SpectraFrame
 
 from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, STATUS_OK, SUBTRACTED, NotTwinable, QhiTwinningComponent,
-                            TWINNING_GROUPING_COLS, average_before_baseline, prepare_key_groups)
+                            TWINNING_GROUPING_COLS, prepare_key_groups)
 from twinning_plots import plot_baseline, plot_harmonization
 from utils import init_logging, load_config, toc_collapsible, toc_heading
 
@@ -43,6 +43,7 @@ reference_band_ycal_cm1 = 638
 sample_tags = None
 boundaries = (50, 2000)
 min_powers = 5
+baseline = None
 power_tolerance = 0.0
 power_pairing = "order"
 reference_optical_paths = None
@@ -127,14 +128,14 @@ def save_and_show(fig, filename):
     display(Image(filename=path))
 
 
-def plot_pair(cmp, stem, frame_ref, frame_twin):
+def plot_pair(cmp, stem):
     """The figures of CWA 18134 for one pair, with the numbers of the figures they follow."""
     reference, twinned = cmp.reference, cmp.twinned
-    show_figure(plot_baseline(reference, twinned, average_before_baseline(frame_ref, reference),
-                              average_before_baseline(frame_twin, twinned), corrected=mode == "xy"),
-                f"{stem}_baseline.png",
-                "Spectra before and after the baseline removal (as CWA 18134 Figure 7), those of RI_T normalized to "
-                "the laser power and integration time of RI_R. A baseline that remains is counted in the areas of Q_HI.")
+    show_figure(plot_baseline(reference, twinned, cmp.boundaries), f"{stem}_baseline.png",
+                "Calibrated spectra before and after the baseline removal (as CWA 18134 Figure 7), those of RI_T "
+                "normalized to the laser power and integration time of RI_R. Baseline settings for all spectra: "
+                f"{', '.join(f'{name} {value}' for name, value in cmp.baseline.items())}. "
+                "A baseline that remains is counted in the areas of Q_HI.")
     show_figure(plot_harmonization(reference, twinned, cmp.correction_factor), f"{stem}_spectra.png",
                 "Spectra before and after applying the CF (as CWA 18134 Figure 8 a, b); lower row: the marked range.")
     show_figure(cmp.plot()[0].figure, f"{stem}_evaluation.png",
@@ -190,6 +191,7 @@ def run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin
         min_powers=min_powers,
         power_tolerance=power_tolerance,
         power_pairing=power_pairing,
+        baseline=baseline,
     )
     cmp.derive_model()
     qhi = cmp.compute_qhi()
@@ -222,7 +224,7 @@ def run_pair(ref_key, twin_key, laser_wl, op_ref, frame_ref, op_twin, frame_twin
         f"Q_HI_mean={row['Q_HI_mean']:.3f} verdict={row['verdict']}",
         (f"{row['notes']}. " if row["notes"] else "")
         + f"Figures: plots/{stem}_baseline.png, plots/{stem}_spectra.png and plots/{stem}_evaluation.png")
-    plot_pair(cmp, stem, fit_r, fit_t)
+    plot_pair(cmp, stem)
     display(qhi)
 
     harmonized_frames.append(cmp.twinned.assign(**pair))

@@ -101,9 +101,10 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   TiPS rows (sample tag `tips_sample_tag`), applies the
   x-cal and, in mode `xy`, the y-cal models saved by the calibration tasks with the
   code `calibration_verify.py` uses (`utils.trim_sample`, `utils.calibrate_sample`:
-  pedestal, baseline, x, trim to the certified range, y), averages replicates, aligns
+  pedestal, x, trim to the certified range, y, without baseline removal), averages replicates, aligns
   the two frames on paired laser powers, then normalizes (power + integration
-  time), removes the baseline (snip), fits the TiO₂ RRB
+  time), removes the baseline (`twinning_baseline`: ALS or SNIP of
+  ramanchada2, calculated at 1 cm⁻¹ per point to have the same criterion for all instruments, §6.3), fits the TiO₂ RRB
   (`twinning_rrb`, 144 cm⁻¹; `twinning_rrb_ycal`, 638 cm⁻¹ in mode `xy`), regresses vs power and computes
   **CF** (Formula 3) and **Q_HI** per power pair + mean (Formula 4).
 - The normalized RI_T intensities are regressed against the **reference** laser

@@ -282,6 +282,8 @@ def test_the_reference_bands_are_those_of_ramanchada2():
     assert set(status_utils.REFERENCES["CAL"]) <= set(rc2const.calcite_cwa)
     assert set(status_utils.REFERENCES["PST"]) <= set(rc2const.PST_RS_dict)
     assert status_utils.REFERENCES["CAL"] == [281.26, 711.95, 1085.91]
+    assert set(status_utils.REFERENCES["APAP"]) <= set(rc2const.APAP_RS_dict)
+    assert status_utils.REFERENCES["APAP"] == [390.9, 857.9, 1168.5, 1323.9, 1648.4, 2931.1]
     assert status_utils.REFERENCES["PST"] == [620.9, 1001.4, 1031.8, 1602.3, 3054.3]
     assert (status_utils.POLYSTYRENE, status_utils.PARACETAMOL) == (1001.4, 857.9)
 

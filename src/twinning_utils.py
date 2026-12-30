@@ -60,8 +60,9 @@ TWINNING_GROUPING_COLS = [
 # column: the laser power is in % instead of mW ("relative_laser_power" in the configuration)
 RELATIVE_POWER = "laser_power_relative"
 
-# column: the x-calibrated spectrum before the baseline removal, only for the figure
-BEFORE_BASELINE = "spectrum_before_baseline"
+# baseline removal, see remove_baseline
+BASELINE_METHODS = {"snip": "subtract_baseline_rc1_snip", "als": "subtract_baseline_rc1_als"}
+BASELINE = {"method": "als", "lam": 1e5, "p": 0.001}
 
 CWA_MIN_POWERS = 5  # CWA 18134 section 6.2; fewer are possible with min_powers, and noted
 
@@ -400,13 +401,12 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
             ycalmodel = ycalmodels[0]
 
         failed = 0
-        calibrated, before_baseline = [], []
+        calibrated = []
         for spe in kept["spectrum"]:
             try:
                 trimmed = trim_sample(spe, tips_tag, boundaries, silicon=silicon_tags(cfg))
-                raw = calmodel.apply_calibration_x(trimmed, spe_units=spe_units)
-                calibrated.append(calibrate_sample(trimmed, calmodel, ycalmodel, spe_units)[-1])
-                before_baseline.append(raw)
+                # the baseline is removed after the normalization, CWA 18134 section 6.3
+                calibrated.append(calibrate_sample(trimmed, calmodel, ycalmodel, spe_units, baseline=False)[-1])
             except Exception:
                 calibrated.append(None)
                 failed += 1
@@ -417,7 +417,7 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         if failed:
             log.warning(f"{entry_id}: calibration failed for {failed} {tips_tag} spectra, dropping them")
             kept = kept.loc[[spe is not None for spe in calibrated]]
-        kept = kept.assign(spectrum=[spe for spe in calibrated if spe is not None], **{BEFORE_BASELINE: before_baseline},
+        kept = kept.assign(spectrum=[spe for spe in calibrated if spe is not None],
                            ycal_certificate=None if ycalmodel is None else ycalmodel.ref.id)
 
         frame, reason = build_twin_spectra_frame(kept, key, cfg)
@@ -474,10 +474,12 @@ class QhiTwinningComponent(TwinningComponent):
         min_powers=5,
         power_tolerance=0.0,
         power_pairing="order",
+        baseline=None,
     ):
         if power_pairing not in ("percent", "order"):
             raise ValueError(f"power_pairing must be 'percent' or 'order', got {power_pairing!r}")
         self.power_pairing = power_pairing
+        self.baseline = baseline or BASELINE
         self.min_powers = min_powers
         self.power_tolerance = power_tolerance
         # capture mW means from the replicate frames before average() drops them
@@ -649,8 +651,22 @@ class QhiTwinningComponent(TwinningComponent):
         )
 
     def derive_model(self):
-        """Parent CF derivation, then harmonize the twinned spectra (section 6.5(b))."""
-        super().derive_model()
+        """CF (section 6.4), then harmonize the twinned spectra (section 6.5(b)).
+
+        The steps of the parent, with the same baseline settings per cm-1 for all spectra.
+        """
+        for frame in (self.reference, self.twinned):
+            frame.trim(boundaries=self.boundaries, source="spectrum", target="spe_processed")
+        self.normalize_by_laserpower_time(source="spe_processed", target="spe_processed")
+        lines = []
+        for frame in (self.reference, self.twinned):
+            remove_baseline(frame, self.baseline)
+            frame.spe_area(boundaries=self.boundaries, source="spe_processed", target="area")
+            model = self.laser_power_regression(frame, source="spe_processed")
+            lines.append((model.intercept_, model.coef_[0]))
+        self.linreg_reference, self.linreg_twinned = lines
+        self.correction_factor = self.linreg_reference[1] / self.linreg_twinned[1]
+        self.twinned["correction_factor"] = self.correction_factor
         self.process(self.twinned, source="spe_processed", target="spectrum_harmonized")
 
     def _r2(self, frame):
@@ -733,7 +749,7 @@ class QhiTwinningComponent(TwinningComponent):
         if not common:
             return pd.DataFrame(columns=columns)
         # loc/reset_index drop SpectraFrame back to DataFrame (pandas subclass
-        # metadata is not propagated) — rewrap so trim/baseline_snip stay available
+        # metadata is not propagated) — rewrap so trim stays available
         ref = SpectraFrame(ref.loc[[k in common for k in keys_ref]].drop(columns="_pkey").reset_index(drop=True))
         twin = SpectraFrame(twin.loc[[k in common for k in keys_twin]].drop(columns="_pkey").reset_index(drop=True))
 
@@ -748,8 +764,8 @@ class QhiTwinningComponent(TwinningComponent):
                 * (row_reference["laser_power_mW"] / row_twinned["laser_power_mW"])
                 * (row_reference["time_ms"] / row_twinned["time_ms"])
             )
-        ref.baseline_snip(source="spe_processed", target="spe_processed")
-        twin.baseline_snip(source="spe_processed", target="spe_processed")
+        remove_baseline(ref, self.baseline)
+        remove_baseline(twin, self.baseline)
         ref.spe_area(boundaries=self.boundaries, source="spe_processed", target="area")
         self.process(twin, source="spe_processed", target="spectrum_harmonized")
 
@@ -796,12 +812,12 @@ class QhiTwinningComponent(TwinningComponent):
         if ref is not None:
             for index, scale in enumerate(lp_ref / lp_twin * time_ref / time_twin):
                 twin.at[index, "spe_processed"] = twin.at[index, "spe_processed"] * scale
-        twin.baseline_snip(source="spe_processed", target="spe_processed")
+        remove_baseline(twin, self.baseline)
         twin.multiply(self.correction_factor, source="spe_processed", target="spectrum_harmonized")
         twin.spe_area(boundaries=window, source="spectrum_harmonized", target="area_harmonized")
         area_ref = np.nan
         if ref is not None:
-            ref.baseline_snip(source="spe_processed", target="spe_processed")
+            remove_baseline(ref, self.baseline)
             ref.spe_area(boundaries=window, source="spe_processed", target="area")
             area_ref = float(ref["area"].iloc[0])
         table = pd.DataFrame({
@@ -822,15 +838,27 @@ class QhiTwinningComponent(TwinningComponent):
         return plot_evaluation(self)
 
 
-def average_before_baseline(frame, averaged):
-    """Mean of the replicates before the baseline removal, for each row of the averaged frame."""
-    spectra = []
-    for _, row in averaged.iterrows():
-        replicates = frame.loc[(frame["laser_power_percent"] == row["laser_power_percent"])
-                               & (frame["time_ms"] == row["time_ms"]), BEFORE_BASELINE]
-        x = replicates.iloc[0].x
-        spectra.append(Spectrum(x=x, y=np.mean([np.interp(x, spe.x, spe.y) for spe in replicates], axis=0)))
-    return spectra
+def remove_baseline(frame, baseline, source="spe_processed", target="spe_processed"):
+    """Remove the baseline of all spectra with the same algorithm and settings.
+
+    CWA 18134 section 6.3 asks for the same criterion for all. The algorithms of ramanchada2 count in
+    points, and the instruments have between 0.4 and 5 cm-1 per point: the baseline is calculated on
+    the spectrum interpolated to 1 cm-1 and subtracted from the measured points.
+
+    baseline: "method", a key of BASELINE_METHODS, and the arguments of its function in ramanchada2.
+    """
+    options = dict(baseline)
+    method = options.pop("method", None)
+    if method not in BASELINE_METHODS:
+        raise ValueError(f"baseline method must be one of {list(BASELINE_METHODS)}, got {method!r}")
+    for index, row in frame.iterrows():
+        spe = row[source]
+        x = np.arange(spe.x[0], spe.x[-1] + 1)
+        even = Spectrum(x=x, y=np.interp(x, spe.x, spe.y))
+        background = even.y - getattr(even, BASELINE_METHODS[method])(**options).y
+        flat = spe * 1.0
+        flat.y = spe.y - np.interp(spe.x, x, background)
+        frame.at[index, target] = flat
 
 
 def _average_keep_mw(frame, grouping_cols=TWINNING_GROUPING_COLS):

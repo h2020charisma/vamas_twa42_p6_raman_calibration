@@ -105,6 +105,11 @@ material (already x-calibrated — see [`docs/xcalibration.md`](xcalibration.md)
    spe_ycalibrated.y = spe_to_correct.y * factor(spe_to_correct.x)
    ```
 
+   The factor is applied to the measured intensities, as in CWA 18133 §7: only the background
+   measured with the laser off and the pedestal are subtracted before it (§5.3). The baseline is
+   removed after the correction (`utils.calibrate_sample`), for the comparison and the peaks; the
+   twinning removes it after its normalization (CWA 18134 §6.3).
+
 ## Combined with x-calibration
 
 y-calibration is x-axis-position-dependent (the intensity factor is a

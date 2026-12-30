@@ -42,6 +42,7 @@ from twinning_utils import (  # noqa: E402
     NotEnoughPowers,
     QhiTwinningComponent,
     build_twin_spectra_frame,
+    remove_baseline,
     select_tips_rows,
     tagged_rows,
 )
@@ -293,6 +294,24 @@ def test_figure_of_the_spectra_has_the_enlarged_range_and_ends_with_equal_spectr
                                         ((0, 2.5e6), "y = 2.50·10$^{6}$·LP + 0")])
 def test_equation_of_the_regression_line(line, text):
     assert twinning_plots.equation(*line) == text
+
+
+@pytest.mark.parametrize("baseline", [{"method": "als", "lam": 1e5, "p": 0.001}, {"method": "snip", "niter": 40}])
+def test_baseline_is_the_same_for_all_point_spacings(baseline):
+    """CWA 18134 section 6.3: the same criterion for all spectra."""
+    areas = []
+    for step in (0.5, 1.0, 4.0):
+        x = np.arange(200.0, 2000.0, step)
+        y = 1000 * np.exp(-0.5 * ((x - 1000) / 400) ** 2) + 500 * np.exp(-0.5 * ((x - 640) / 8) ** 2)
+        frame = pd.DataFrame({"spe_processed": [Spectrum(x=x, y=y)]})
+        remove_baseline(frame, baseline)
+        areas.append(frame["spe_processed"][0].y.sum() * step)
+    assert np.allclose(areas, areas[0], rtol=0.05)
+
+
+def test_unknown_baseline_method_is_refused():
+    with pytest.raises(ValueError, match="snip"):
+        remove_baseline(pd.DataFrame({"spe_processed": []}), {"method": "rolling ball"})
 
 
 def test_unpaired_powers_are_reported():

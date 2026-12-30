@@ -20,12 +20,12 @@ def reference_band(bands, near):
     return min(bands, key=lambda band: abs(band - near))
 
 
-# cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL). PST and CAL are the lists of ramanchada2, which has none for APAP
+# cm-1: ASTM E1840 (APAP, PST), CWA 18133 (Si, CAL). from the lists of ramanchada2
 REFERENCES = {
     "S0B": [SI_PEAK_CM1], "S0N": [SI_PEAK_CM1],
     "CAL": [reference_band(rc2const.calcite_cwa, near) for near in (281, 712, 1086)],
     "PST": [reference_band(rc2const.PST_RS_dict, near) for near in (621, 1001, 1032, 1602, 3054)],
-    "APAP": [390.9, 857.9, 1168.5, 1323.9, 1648.4, 2931.1],
+    "APAP": [reference_band(rc2const.APAP_RS_dict, near) for near in (391, 858, 1169, 1324, 1648, 2931)],
 }
 # sample tags of the template; other tags of env.yaml are renamed to these, see standard_tags
 SAMPLES = ["Neon", "S0B", "S0N", "CAL", "PST", "APAP", "TiPS_PS", "TiPS_Ti"]

@@ -104,17 +104,19 @@ def _pair_figure(reference, twinned, panels, zoom=None, labels=None, reference_c
     return fig
 
 
-def plot_baseline(reference, twinned, raw_reference, raw_twinned, corrected=False):
-    """CWA 18134 Figure 7. raw_*: spectra before the baseline removal, one for each row of the frames.
+def plot_baseline(reference, twinned, window):
+    """CWA 18134 Figure 7, for the range (cm-1) used for the twinning.
 
-    Those of the twinned instrument are drawn with Formulas 1 and 2 applied, like the processed ones.
-    corrected: the processed spectra are also corrected for the relative intensity (y-calibration).
+    The spectra of the twinned instrument are drawn with Formulas 1 and 2 applied, in both panels.
     """
-    factors = twinned["laser_power_ratio"] * twinned["time_ratio"]
-    after = "after baseline removal" + (" and intensity correction" if corrected else "")
+    def before(frame, factors):
+        return [spe.trim_axes(method="x-axis", boundaries=window) * float(factor)
+                for spe, factor in zip(frame["spectrum"], factors)]
+
     return _pair_figure(reference, twinned, [
-        ("before baseline removal", raw_reference, [spe * float(f) for spe, f in zip(raw_twinned, factors)]),
-        (after, reference["spe_processed"], twinned["spe_processed"])])
+        ("before baseline removal", before(reference, np.ones(len(reference))),
+         before(twinned, twinned["laser_power_ratio"] * twinned["time_ratio"])),
+        ("after baseline removal", reference["spe_processed"], twinned["spe_processed"])])
 
 
 def plot_harmonization(reference, twinned, cf, tag=None):

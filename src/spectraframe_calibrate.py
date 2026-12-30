@@ -305,12 +305,13 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         if len(fitres) > 0:
             plot_si_peak(spe_sil, spe_test, fitres)
 
-        tags = [neon_tag, si_tag, pst_tag, apap_tag, calcite_tag]
+        # not neon: it may be in nm, its calibration is in the figure of the matched lines
+        tags = [si_tag, pst_tag, apap_tag, calcite_tag]
 
 
         # Calculate subplot grid dimensions
         n_plots = len(tags)
-        n_cols = min(3, n_plots)  # Maximum 3 columns
+        n_cols = min(2, n_plots)  # Maximum 2 columns
         n_rows = int(np.ceil(n_plots / n_cols))
 
         fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.6*n_cols, 3.0*n_rows), layout="constrained")

@@ -26,7 +26,7 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
-from plot_style import panel_figsize, COLORS
+from plot_style import panel_figsize, legend_below, COLORS
 from utils import (average_spe, get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason,
                    init_logging, load_calibration_model, load_config, toc_heading)
 
@@ -57,7 +57,7 @@ def select_spectrum(op_data, tag, prefer_hdr=False):
 def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
                sped_sres, calcite_peak, sres, uniform_grid=False,
                sres_plausible=None):
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.4), layout="constrained")
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.7), layout="constrained")
     fig.suptitle(entry_id)
 
     ax1.plot(x_sped, sped, color=COLORS["measured"])
@@ -84,7 +84,7 @@ def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
     ax2.set_xlabel("Raman shift / cm⁻¹")
     ax2.set_ylabel("FWHM / cm⁻¹")
     ax2.set_title("Pixel & spectral resolution curves")
-    ax2.legend(loc="best")
+    legend_below(fig, [ax2], ncol=4, fontsize=8)
 
     if sped_sres is not None:
         ax3.plot(x_sped, sped_sres, color=COLORS["measured"])

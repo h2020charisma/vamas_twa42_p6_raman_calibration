@@ -3,7 +3,7 @@ from utils import (
     get_config_excludecols, get_config_intensity_units, intensity_to_counts,
     metadata_cleanup, load_spectrum, load_spectrum_df,
     unicode_unit, get_xunit, trim_axes, numeric_column,
-    check_files, merge_repeats, same_power, power_level, MERGED
+    check_files, merge_repeats, same_power, power_level, with_neon_tag, MERGED
 )
 from IPython.display import display, HTML
 import os.path
@@ -22,6 +22,7 @@ product = None
 config_templates = None
 config_root = None
 key = None
+neon_tag = "Neon"
 # -
 
 
@@ -38,7 +39,7 @@ print(key, _config["templates"].keys())
 
 Path(os.path.dirname(product["h5"])).mkdir(parents=True, exist_ok=True)
 
-entry = _config["templates"][key]
+entry = with_neon_tag(_config["templates"][key], neon_tag)
 toc_heading(key, "h1")
 
 entry
@@ -221,14 +222,14 @@ for (laser_wl, optical_path, sample), rows in df_repeats.groupby(["laser_wl", "o
     if str(sample).lower().startswith("tips"):
         rows = rows[~rows["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"])]
         groups = rows.groupby([power_level(rows), same_power(rows), numeric_column(rows, "integration_time_ms")])
-    elif str(sample).upper().startswith(("NEON", "LED", "NIR")):
+    elif str(sample).upper().startswith((neon_tag.upper(), "LED", "NIR")):
         groups = [(None, rows)]  # lamps: the laser is off, its power in the template has no meaning
     else:
         groups = rows.groupby(same_power(rows))
     for _, op_data in groups:
         if len(op_data) < 2:
             continue
-        merged = merge_repeats(op_data, saturated=True if sample == "Neon" else None)
+        merged = merge_repeats(op_data, saturated=True if sample == neon_tag else None)
         times = numeric_column(op_data, "integration_time_ms")
         merged_row = op_data.loc[times.idxmax() if times.notna().any() else op_data.index[0]].copy()
         merged_row["spectrum"] = merged

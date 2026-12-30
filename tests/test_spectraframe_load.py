@@ -58,10 +58,10 @@ def _write_data(folder, units):
 
 @pytest.fixture
 def load_stage(tmp_path, monkeypatch):
-    def _run(delivered, configured=None, **options):
-        folder = tmp_path / f"{delivered}_{configured}"
+    def _run(delivered, configured=None, neon_tag="Neon", **options):
+        folder = tmp_path / f"{delivered}_{configured}_{neon_tag}"
         folder.mkdir()
-        rows = _write_data(folder, delivered)
+        rows = _write_data(folder, delivered).assign(sample=neon_tag)
         monkeypatch.setattr(utils, "read_template", lambda *args, **kwargs: rows)
         entry = {"template": "t.xlsx", "path": ".", "exclude_cols": [
             "measurement", "file_name", "background", "source", "overexposed"], **options}
@@ -70,7 +70,7 @@ def load_stage(tmp_path, monkeypatch):
         (folder / "config.json").write_text(json.dumps({"templates": {"KEY": entry}}))
         injected = {
             "product": {name: str(folder / "out" / f"load.{name}") for name in ("h5", "xlsx")},
-            "config_templates": "config.json", "config_root": str(folder), "key": "KEY",
+            "config_templates": "config.json", "config_root": str(folder), "key": "KEY", "neon_tag": neon_tag,
         }
         head, body = (SRC / "spectraframe_load.py").read_text(encoding="utf-8").split("\n# -\n", 1)
         exec(compile(f"{head}\nglobals().update(_injected)\n{body}", "spectraframe_load.py", "exec"),
@@ -204,3 +204,18 @@ def test_other_files_are_read_by_ramanchada2(tmp_path):
     path = tmp_path / "s.csv"
     np.savetxt(path, np.column_stack([X, RATE]), fmt="%.4f", delimiter=",", header="Raman_shift,Intensity", comments="")
     np.testing.assert_allclose(utils.load_spectrum(str(path)).y, Spectrum.from_local_file(str(path)).y)
+
+
+def test_another_neon_tag_is_merged_like_neon(load_stage):
+    """The exposures have different laser powers: only for lamps they are repeats of one spectrum."""
+    assert np.allclose(_hdr(load_stage("counts", neon_tag="Discharge")).y, _hdr(load_stage("counts")).y)
+
+
+def test_the_neon_settings_apply_to_another_neon_tag():
+    entry = {"units": {"neon": "nm", "pst": "cm-1"}, "preprocess": {"trim_axes": {
+        "boundaries": {"neon": [400, 1800]}, "optical_paths": {"OP2": {"neon": [500, 1500]}, "OP3": [1, 2]}}}}
+    config = utils.with_neon_tag(entry, "Discharge")
+    assert (utils.get_xunit("Discharge", config), utils.get_xunit("PST", config)) == ("nm", "cm-1")
+    assert [utils.get_boundaries("Discharge", op, config) for op in ("OP1", "OP2", "OP3")] == [[400, 1800], [500, 1500], [1, 2]]
+    assert utils.with_neon_tag(entry, "Neon")["units"] == entry["units"] and "discharge" not in entry["units"]
+    assert utils.get_boundaries("Discharge", "OP1", utils.with_neon_tag({}, "Discharge")) is None

@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import ramanchada2.misc.constants as rc2const  # noqa: E402
+from ramanchada2.spectrum import Spectrum  # noqa: E402
 import utils  # noqa: E402
 from calibration_plots import LASER_COMPARISON  # noqa: E402
 
@@ -152,7 +153,7 @@ def _part_of_the_stage(start, end, **names):
 
 
 def test_the_reference_bands_follow_the_tags_of_the_configuration():
-    names = _part_of_the_stage("SI_CM1 =", "def get_profile", rc2const=rc2const, SILICON_TAGS=utils.SILICON_TAGS,
+    names = _part_of_the_stage("SI_CM1 =", "def get_profile", rc2const=rc2const, silicon=utils.SILICON_TAGS,
                                pst_tag="PS", calcite_tag="CALCITE")
     find = names["get_reference_peaks"]
     assert find("PS") == names["PST_CM1"] and find("CALCITE") == rc2const.calcite_cwa_dict
@@ -184,3 +185,22 @@ def test_the_lasers_are_compared_for_the_tags_of_the_configuration():
 
 def test_no_laser_comparison_without_intensity_correction():
     assert _laser_section("x", {}) == ([], [], [], [])
+
+
+def test_the_si_tag_and_configured_tags_are_silicon(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"silicon_tags": ["S2B"], "templates": {"A": {"find_kw": {"si": {"wlen": 30}}}}}')
+    config = utils.load_config(path, si_tag="SiliconX")
+    x = np.arange(100.0, 1000.0)
+    for tag in ("S0B", "S2B", "SiliconX"):
+        assert utils.get_verify_find_kw(config, "A", tag) == {"wlen": 30}
+        assert utils.units_tag(config, tag, "Neon") == "si"
+        assert utils.trim_sample(Spectrum(x=x, y=x), tag, silicon=utils.silicon_tags(config)).x.max() < 580
+    assert "S2B" not in utils.SILICON_TAGS and "SiliconX" not in utils.silicon_tags(CONFIG)
+
+
+def test_the_units_of_neon_are_found_by_its_tag():
+    config = {"templates": {"A": {"units": {"neon": "nm", "pst": "pixel"}}}}
+    units = {tag: utils.get_config_units(config, "A", utils.units_tag(config, tag, "NeLamp"))
+             for tag in ("NeLamp", "PST", "S0B")}
+    assert units == {"NeLamp": "nm", "PST": "pixel", "S0B": "cm-1"}

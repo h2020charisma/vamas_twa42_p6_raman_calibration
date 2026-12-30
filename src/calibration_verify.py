@@ -6,7 +6,7 @@ from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 import ramanchada2.misc.constants as rc2const
 from calibration_plots import LASER_COMPARISON, laser_band_areas, plot_laser_comparison, plot_neon_calibration
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
-from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, SILICON_TAGS, find_peaks, plot_si_peak, load_config, unicode_unit,
+from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, silicon_tags, find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, get_config_prominence_coeff, get_config_si_profile, get_si_window, plot_biclustering, plot_spectra_heatmaps)
 from sklearn.metrics.pairwise import cosine_similarity
 import numpy as np
@@ -41,7 +41,8 @@ resample_bins = 3 * 1024
 # -
 
 logger = init_logging(Path(product["nb"]).parent , f"calibration_verify_{mode}.log", roots=[config_root])
-_config = load_config(os.path.join(config_root, config_templates))
+_config = load_config(os.path.join(config_root, config_templates), si_tag)
+silicon = silicon_tags(_config)
 warnings.filterwarnings('ignore')
 
 
@@ -53,12 +54,12 @@ PST_CM1 = {cm1: weight for cm1, weight in rc2const.PST_RS_dict.items() if cm1 !=
 
 def get_reference_peaks(tag):
     """Reference bands (cm-1: weight) of a sample tag, None for other samples."""
-    if tag in SILICON_TAGS:
+    if tag in silicon:
         return SI_CM1
     return {pst_tag: PST_CM1, calcite_tag: rc2const.calcite_cwa_dict}.get(tag, None)
 
 def get_profile(tag, entry):
-    return get_config_si_profile(_config, entry) if tag in SILICON_TAGS else "Gaussian"
+    return get_config_si_profile(_config, entry) if tag in silicon else "Gaussian"
 
 def plot_model(calmodel, entry, laser_wl, optical_path, spe_sils=None, spe_units=None):
     logger.debug(f"{modelfile} {tags}")
@@ -143,7 +144,7 @@ for key in upstream["spectracal_*"].keys():
             continue
         si_units = get_config_units(_config, key, tag="si")
         if si_units == "cm-1":
-            spe_sil = trim_sample(spe_sil, si_tag, si_window=get_si_window(_config, entry, optical_path))
+            spe_sil = trim_sample(spe_sil, si_tag, si_window=get_si_window(_config, entry, optical_path), silicon=silicon)
 
         try:
             plot_model(calmodel, entry, laser_wl, optical_path, [spe_sil],spe_units=si_units )
@@ -170,7 +171,8 @@ for key in upstream["spectracal_*"].keys():
                     continue
                 # range of the sample: preprocess.trim_axes of the participant, otherwise what was measured
                 boundaries = get_boundaries(tag, optical_path, _config["templates"][entry])
-                spe = trim_sample(spe, tag, boundaries, si_window=get_si_window(_config, entry, optical_path))
+                spe = trim_sample(spe, tag, boundaries, si_window=get_si_window(_config, entry, optical_path),
+                                  silicon=silicon)
                 boundaries = tuple(resample_range)
 
                 logger.debug(f"{entry} {laser_wl} {optical_path} {tag} spe.y_noise_MAD() {spe.y_noise_MAD()}")

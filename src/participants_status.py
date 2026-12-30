@@ -26,10 +26,20 @@ dataset_key = None
 calibration_key = None
 max_error = 1.0
 context = ""
+neon_tag = "Neon"
+si_tag = "S0B"
+pst_tag = "PST"
+apap_tag = "APAP"
+calcite_tag = "CAL"
+tips_tag = "TiPS_PS"
+ti_tag = "TiPS_Ti"
 # -
 
 logger = init_logging(Path(product["nb"]).parent, "participants_status.log", console_level=logging.WARNING, roots=[config_root])
-_config = load_config(os.path.join(config_root, config_templates))
+_config = load_config(os.path.join(config_root, config_templates), si_tag)
+sample_tags = {"Neon": neon_tag, "S0B": si_tag, "PST": pst_tag, "APAP": apap_tag, "CAL": calcite_tag,
+               "TiPS_PS": tips_tag, "TiPS_Ti": ti_tag}
+titles = status_utils.sample_titles(sample_tags)
 certificates = CertificatesDict()
 
 
@@ -54,6 +64,7 @@ for key in dataset_key:
     if get_skip_reason(_config, key, "all"):
         continue
     df = pd.read_hdf(str(upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"]), key="templates_read")
+    df = status_utils.standard_tags(df, sample_tags)
     xcal, ycal, res = (products_of(t, key) for t in ("spectracal", "spectracaly", "spectrares"))
     matched, summary = read_csv(xcal, "matched_peaks"), read_csv(res, "summary")
     calmodels = None if xcal is None else str(xcal["calmodels"])
@@ -69,7 +80,7 @@ for key in dataset_key:
             row = status_utils.optical_path_status(
                 df, laser_wl, optical_path, certs, calmodels, ycalmodels,
                 None if resolution is None or resolution.empty else resolution.iloc[0],
-                select(matched, optical_path, laser_wl), status_utils.units_of(_config, key), float(max_error),
+                select(matched, optical_path, laser_wl), status_utils.units_of(_config, key, sample_tags), float(max_error),
                 get_skip_reason(_config, key),
                 _config["templates"][key].get("relative_laser_power", False))
             rows.append({"key": key, **row})
@@ -108,11 +119,11 @@ summary_table = status[[*ID, "instrument", "overall", "wavenumber", "intensity",
                             "intensity": "Intensity", "resolution_state": "Resolution", "good": "What is good",
                             "problems": "Problems", "twinning": "Twinning", "needed_calibration": "Needed for calibration (CWA 18133)",
                             "needed_twinning": "Needed for twinning (CWA 18134)"})
-samples_table = status[[*ID, *status_utils.SAMPLES]].rename(columns={**ID, **status_utils.NAMES})
+samples_table = status[[*ID, *status_utils.SAMPLES]].rename(columns={**ID, **titles})
 samples_table["Intensity standard"] = status.get("intensity_standard", pd.Series(dtype=str)).fillna("-")
 snr_table = status[[*ID]].rename(columns=ID)
 for sample in status_utils.SAMPLES:
-    snr_table[status_utils.NAMES[sample]] = status.get(f"snr_{sample}")
+    snr_table[titles[sample]] = status.get(f"snr_{sample}")
 NUMBERS = {"error_before": "Mean peak error before, cm-1", "error_after": "Mean peak error after, cm-1",
            "neon_error_nm": "Median Ne error after, nm", "neon_width_nm": "Widest Ne line, nm", "resolution": "Spectral resolution, cm-1",
            "pst_ratio_before": "Polystyrene 1602/1001 before", "pst_ratio_after": "Polystyrene 1602/1001 corrected"}

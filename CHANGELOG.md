@@ -73,6 +73,11 @@ calibration settings, and a shared publication-style figure setup.
   `env.yaml`; with other tags than `PST` and `CAL` these samples were left out of the peak matching.
 - The bands of polystyrene and calcite in `status_utils` come from ramanchada2. The calcite band at
   711.95 cm⁻¹ (CWA 18133 Table 7) was 711.8 there.
+- The load, calibration, resolution comparison, participants status and TiPS tasks use the sample tags of
+  `env.yaml` instead of typed ones (`Neon`, `S0B`, ...). `pipeline.yaml` needs `tips_tag` and `ti_tag` in
+  `env.yaml`. `silicon_tags` in `config_pipeline.json` adds tags of silicon samples.
+- Neon in the figure of all calibrated samples (`spectracal`) is read in the units of the participant; the
+  key `ne` was looked up instead of `neon`, so spectra in nm were taken as cm⁻¹.
 - **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
   no legend for more than 6 labs (only the worst points are labeled).
 - The similarity heatmaps keep the `YlGnBu` colormap.

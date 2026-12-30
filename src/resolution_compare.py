@@ -24,6 +24,7 @@ from utils import toc_heading, init_logging
 product = None
 upstream = None
 context = ""
+neon_tag = "Neon"
 # -
 
 
@@ -95,7 +96,7 @@ def overlay(ax, curves_wl, ycol, styles, ylabel, title, fallback_col=None,
             ax.plot(sub["raman_shift"], sub[fallback_col], color=color, linewidth=1.2,
                     linestyle=":", label=f"{ent} ({fallback_col}, no usable calcite)")
         elif peaks_wl is not None and peak_ycol is not None:
-            pk = peaks_wl.loc[(peaks_wl["entity"] == ent) & (peaks_wl["sample"] == "Neon")]
+            pk = peaks_wl.loc[(peaks_wl["entity"] == ent) & (peaks_wl["sample"] == neon_tag)]
             if not pk.empty:
                 ax.scatter(pk["center"], pk[peak_ycol], color=color, s=14,
                            alpha=0.6, label=f"{ent} (points only, <{MIN_NEON_PEAKS} peaks)")

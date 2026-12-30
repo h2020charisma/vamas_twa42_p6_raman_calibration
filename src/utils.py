@@ -28,9 +28,12 @@ patch_twinx_grid()
 logger = logging.getLogger(__name__)
 
 
-def load_config(path):
+def load_config(path, si_tag=None):
+    """config_pipeline.json; si_tag of env.yaml is added to its "silicon_tags" (see silicon_tags)."""
     with open(path, 'r') as file:
         _tmp = json.load(file)
+    if si_tag is not None:
+        _tmp["silicon_tags"] = [*_tmp.get("silicon_tags", []), si_tag]
     return _tmp
 
 
@@ -231,6 +234,18 @@ def get_config_si_profile(_config, key):
 SILICON_TAGS = ("Si", "S0B", "S0N", "S0P", "S1N")
 
 
+def silicon_tags(_config):
+    """Sample tags of silicon: SILICON_TAGS and "silicon_tags" of the configuration."""
+    return (*SILICON_TAGS, *_config.get("silicon_tags", []))
+
+
+def units_tag(_config, tag, neon_tag):
+    """Configuration key of a sample tag for its units: "neon", "si", otherwise the tag in lower case."""
+    if tag == neon_tag:
+        return "neon"
+    return "si" if tag in silicon_tags(_config) else tag.lower()
+
+
 SI_PEAK_CM1 = 520.45  # CWA 18133 Table 6
 SI_WINDOW_CM1 = 50.0
 
@@ -249,15 +264,15 @@ def get_si_window(_config, key, optical_path):
     return SI_PEAK_CM1 - window, SI_PEAK_CM1 + window
 
 
-def verify_config_tag(tag):
+def verify_config_tag(tag, silicon=SILICON_TAGS):
     """Configuration key of a sample tag for peak finding (silicon tags share "si")."""
-    return "si" if tag in SILICON_TAGS else tag.lower()
+    return "si" if tag in silicon else tag.lower()
 
 
 def get_verify_find_kw(_config, key, tag):
     """find_kw of the participant for verifying a sample (key "pst", "cal"); {} if not set,
     then the defaults of ramanchada2 apply. Silicon has the options of the laser zeroing."""
-    if tag in SILICON_TAGS:
+    if tag in silicon_tags(_config):
         return get_config_findkw(_config, key, "si")
     return dict(_config.get("templates", {}).get(key, {}).get("find_kw", {}).get(verify_config_tag(tag), {}))
 
@@ -265,7 +280,7 @@ def get_verify_find_kw(_config, key, tag):
 def get_verify_prominence_coeff(_config, key, tag):
     """prominence_coeff of the participant for the sample; the prominence is this times the noise (MAD)
     of each spectrum, calculated by ramanchada2 (match_peaks4analysis)."""
-    return get_config_prominence_coeff(_config, key, verify_config_tag(tag))
+    return get_config_prominence_coeff(_config, key, verify_config_tag(tag, silicon_tags(_config)))
 
 
 MAX_MATCH_DISTANCE_CM1 = 10.0
@@ -513,6 +528,24 @@ def unicode_unit(unit):
 
 def get_xunit(sample, config):
     return config.get("units", {}).get(sample.lower(), "cm-1")
+
+
+def with_neon_tag(config, neon_tag):
+    """Participant configuration where the units and ranges of "neon" apply to the Neon tag of env.yaml."""
+    if neon_tag.lower() == "neon":
+        return config
+    def alias(settings):
+        if isinstance(settings, dict) and "neon" in settings:
+            return {neon_tag.lower(): settings["neon"], **settings}
+        return settings
+    trim = config.get("preprocess", {}).get("trim_axes")
+    config = {**config, "units": alias(config.get("units", {}))}
+    if trim is not None:
+        trim = {**trim, "boundaries": alias(trim.get("boundaries"))}
+        if "optical_paths" in trim:
+            trim["optical_paths"] = {path: alias(value) for path, value in trim["optical_paths"].items()}
+        config["preprocess"] = {**config["preprocess"], "trim_axes": trim}
+    return config
 
 
 def get_boundaries(sample, optical_path, config):
@@ -788,16 +821,16 @@ def load_ycalibration_models(laser_wl, optical_path, ycalmodel_path):
     return ycalmodels
 
 
-def trim_sample(spe, tag, boundaries=None, si_window=None):
+def trim_sample(spe, tag, boundaries=None, si_window=None, silicon=SILICON_TAGS):
     """Spectral range used for a sample: si_window for silicon (see get_si_window; None: the
-    default one), otherwise boundaries (cm-1; None: not cut), which come from the configuration,
+    default one; silicon: its tags, see silicon_tags), otherwise boundaries (cm-1; None: not cut), which come from the configuration,
     see get_boundaries.
 
     The silicon window is needed because matching a single reference band to peaks of the whole
     spectrum can pick a far peak; ramanchada2 should gate the candidates by max_distance
     (then this window can go).
     """
-    if tag in SILICON_TAGS or tag == "Sil":
+    if tag in silicon or tag == "Sil":
         return spe.trim_axes(method='x-axis', boundaries=si_window or get_si_window({}, None, None))
     return spe if boundaries is None else spe.trim_axes(method='x-axis', boundaries=tuple(boundaries))
 

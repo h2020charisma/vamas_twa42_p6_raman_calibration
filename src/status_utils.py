@@ -12,7 +12,7 @@ from ramanchada2.spectrum import Spectrum
 from ramanchada2.protocols.calibration.interpolators import CustomPChipInterpolator
 from utils import (calibrate_sample, find_intensity_standards, get_config_units,
                    load_calibration_model, load_ycalibration_models, parse_numeric_value, trim_sample, MERGED,
-                   SI_PEAK_CM1)
+                   units_tag, SI_PEAK_CM1)
 
 
 def reference_band(bands, near):
@@ -27,8 +27,9 @@ REFERENCES = {
     "PST": [reference_band(rc2const.PST_RS_dict, near) for near in (621, 1001, 1032, 1602, 3054)],
     "APAP": [390.9, 857.9, 1168.5, 1323.9, 1648.4, 2931.1],
 }
+# sample tags of the template; other tags of env.yaml are renamed to these, see standard_tags
 SAMPLES = ["Neon", "S0B", "S0N", "CAL", "PST", "APAP", "TiPS_PS", "TiPS_Ti"]
-NAMES = {"Neon": "Neon", "S0B": "silicon S0B", "S0N": "silicon S0N", "CAL": "calcite", "PST": "polystyrene",
+NAMES = {"Neon": "Neon", "S0B": "silicon", "S0N": "silicon S0N", "CAL": "calcite", "PST": "polystyrene",
          "APAP": "paracetamol", "TiPS_PS": "TiPS polystyrene", "TiPS_Ti": "TiPS TiO2"}
 GOOD, REMARKS, NOT_CALIBRATED = "Good", "Usable, with remarks", "Not calibrated"
 SUPPORTING = "Calibration spectra only"
@@ -103,6 +104,37 @@ def signal_to_noise(spe, peak=None, window=12):
         signal = y.max() - np.median(np.r_[y[:2], y[-2:]])
         noise = noise_level(spe)
     return float(signal / noise) if noise > 0 else np.nan
+
+
+def standard_tags(df, tags):
+    """Rows with the tags of env.yaml renamed to those of SAMPLES, which are used here.
+
+    A sample with a standard tag that is not in use gets the name "unused <tag>"; if two standard
+    tags are exchanged (si_tag S0N), both are renamed.
+
+    Args:
+        tags: dict of the standard tag and the one of env.yaml
+    """
+    changed = {standard: tag for standard, tag in tags.items() if tag and tag != standard}
+    names = {tag.lower(): standard for standard, tag in changed.items()}
+    for standard, tag in changed.items():
+        names.setdefault(standard.lower(), tag if tag in SAMPLES else f"unused {standard}")
+
+    def rename(name):
+        for tag in sorted(names, key=len, reverse=True):
+            if str(name).lower().startswith(tag):
+                return names[tag] + str(name)[len(tag):]
+        return name
+    return df.assign(sample=df["sample"].map(rename)) if changed else df
+
+
+def sample_titles(tags):
+    """Tags of env.yaml by the standard tag, for the tables."""
+    titles = {sample: tags.get(sample) or sample for sample in SAMPLES}
+    for standard, tag in tags.items():
+        if tag in SAMPLES and tag != standard and titles[tag] == tag:
+            titles[tag] = standard
+    return titles
 
 
 def of_sample(df, sample):
@@ -463,7 +495,7 @@ def mark_supporting(status):
     return status
 
 
-def units_of(config, key):
-    """x axis units per sample, as spectraframe_calibrate.py reads them."""
-    return lambda sample: get_config_units(
-        config, key, tag="si" if sample in ("S0B", "S0N") else "ne" if sample == "Neon" else sample.lower())
+def units_of(config, key, tags):
+    """x axis units per sample, as spectraframe_calibrate.py reads them; tags: see standard_tags."""
+    titles = sample_titles(tags)
+    return lambda sample: get_config_units(config, key, tag=units_tag(config, titles[sample], titles["Neon"]))

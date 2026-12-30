@@ -33,7 +33,7 @@ from sklearn.linear_model import LinearRegression
 from utils import (calibrate_sample, get_config_intensity_units, get_config_units,
                    intensity_to_counts, load_calibration_model, load_spectrum_df,
                    load_ycalibration_models, numeric_column, parse_numeric_value, power_level, same_power,
-                   trim_axes, trim_sample, MERGED)
+                   silicon_tags, trim_axes, trim_sample, MERGED)
 
 logger = logging.getLogger(__name__)
 
@@ -375,7 +375,7 @@ def prepare_key_groups(key, h5_path, calmodels_dir, cfg, tips_tag, logger=None, 
         for spe in kept["spectrum"]:
             try:
                 calibrated.append(calibrate_sample(
-                    trim_sample(spe, tips_tag, boundaries), calmodel, ycalmodel, spe_units)[-1])
+                    trim_sample(spe, tips_tag, boundaries, silicon=silicon_tags(cfg)), calmodel, ycalmodel, spe_units)[-1])
             except Exception:
                 calibrated.append(None)
                 failed += 1

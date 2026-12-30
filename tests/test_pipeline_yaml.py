@@ -159,3 +159,18 @@ def test_no_task_param_is_an_absolute_machine_path():
                 if re.search(r"[A-Za-z]:[\\/]", str(value)):
                     offenders.append(f"{path.name}:{task.get('name')}.{name}")
     assert offenders == []
+
+
+def test_the_sample_tags_come_from_env_yaml():
+    """A tag typed in a task would ignore a change in env.yaml."""
+    expected = {
+        "spectraframe_load.py": {"neon_tag": "ne_tag"},
+        "resolution_compare.py": {"neon_tag": "ne_tag"},
+        "spectraframe_tips.py": {"tips_tag": "tips_tag", "ti_tag": "ti_tag"},
+        "participants_status.py": {"neon_tag": "ne_tag", **{tag: tag for tag in (
+            "si_tag", "pst_tag", "apap_tag", "calcite_tag", "tips_tag", "ti_tag")}},
+    }
+    tasks = {task["source"]: task for task in _load_tasks()}
+    for source, tags in expected.items():
+        for name, key in tags.items():
+            assert tasks[source]["params"][name] == "{{" + key + "}}", (source, name)

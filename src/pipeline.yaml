@@ -28,6 +28,7 @@ tasks:
       h5: "{{config_output}}/[[key]]/spectraframe_load.h5"
       xlsx: "{{config_output}}/[[key]]/spectraframe_load.xlsx"
     params:
+      neon_tag: "{{ne_tag}}"
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"
     grid:
@@ -85,6 +86,9 @@ tasks:
     name: "spectra_tips"   
     product: 
       nb: "{{config_output}}/twinning/spectraframe_tips.ipynb" 
+    params:
+      tips_tag: "{{tips_tag}}"
+      ti_tag: "{{ti_tag}}"
  
 
 
@@ -180,6 +184,7 @@ tasks:
       summary: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/resolution_summary_all.csv"
       envelope: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/resolution_envelope.csv"
     params:
+      neon_tag: "{{ne_tag}}"
       context: "Match mode {{match_mode}} Interpolators {{interpolator}} Fit Ne peaks {{fit_ne_peaks}}"
     nbconvert_export_kwargs:
         # optionally hide the code from the report
@@ -194,6 +199,13 @@ tasks:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/participants_status.html"
       data: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/participants_status.xlsx"
     params:
+      neon_tag: "{{ne_tag}}"
+      si_tag: "{{si_tag}}"
+      pst_tag: "{{pst_tag}}"
+      apap_tag: "{{apap_tag}}"
+      calcite_tag: "{{calcite_tag}}"
+      tips_tag: "{{tips_tag}}"
+      ti_tag: "{{ti_tag}}"
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"
       dataset_key: "{{dataset_key}}"

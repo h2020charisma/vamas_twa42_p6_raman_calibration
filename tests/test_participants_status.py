@@ -284,3 +284,33 @@ def test_the_reference_bands_are_those_of_ramanchada2():
     assert status_utils.REFERENCES["CAL"] == [281.26, 711.95, 1085.91]
     assert status_utils.REFERENCES["PST"] == [620.9, 1001.4, 1031.8, 1602.3, 3054.3]
     assert (status_utils.POLYSTYRENE, status_utils.PARACETAMOL) == (1001.4, 857.9)
+
+
+TAGS = {"Neon": "Ne", "S0B": "S0N", "PST": "PS", "CAL": "sCal", "APAP": "APAP"}
+
+
+def test_other_tags_are_renamed_to_the_standard_ones():
+    df = pd.DataFrame({"sample": ["Ne", "S0N", "S0B", "PS_film", "SCAL", "APAP_tablet", "CAL", LED]})
+    assert status_utils.standard_tags(df, TAGS)["sample"].tolist() == [
+        "Neon", "S0B", "S0N", "PST_film", "CAL", "APAP_tablet", "unused CAL", LED]
+    assert status_utils.standard_tags(df, {"PST": "PST", "TiPS_Ti": None}) is df
+
+
+def test_the_tables_show_the_tags_of_the_configuration():
+    titles = status_utils.sample_titles(TAGS)
+    assert (titles["Neon"], titles["PST"], titles["CAL"], titles["APAP"]) == ("Ne", "PS", "sCal", "APAP")
+    assert (titles["S0B"], titles["S0N"]) == ("S0N", "S0B")
+    assert list(titles) == status_utils.SAMPLES and len(set(titles.values())) == len(titles)
+
+
+def test_the_state_does_not_depend_on_the_tags():
+    standard = pd.DataFrame([_row(s, "OP1") for s in ("Neon", "S0B", "S0N", "PST", "CAL", "APAP")])
+    titles = status_utils.sample_titles(TAGS)
+    other = status_utils.standard_tags(standard.assign(sample=standard["sample"].map(titles)), TAGS)
+    states = [status_utils.optical_path_status(df, 532, "OP1", [LED]) for df in (standard, other)]
+    assert repr(states[0]) == repr(states[1])
+
+
+def test_units_are_those_of_the_configured_tag():
+    units = status_utils.units_of({"templates": {"A": {"units": {"neon": "nm", "scal": "pixel"}}}}, "A", TAGS)
+    assert (units("Neon"), units("CAL"), units("PST")) == ("nm", "pixel", "cm-1")

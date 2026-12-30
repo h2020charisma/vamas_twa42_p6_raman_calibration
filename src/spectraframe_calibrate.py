@@ -11,7 +11,7 @@ from calibration_plots import plot_neon_calibration
 from plot_style import panel_figsize, COLORS
 from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile, get_si_window,
                    load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_exclude,
-                   init_logging, toc_heading, average_spe)
+                   units_tag, init_logging, toc_heading, average_spe)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
     compare_before_after_calibration,
@@ -325,8 +325,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                     continue
                 spe = test_shift(spe)
                 spe.y = spe.y - np.min(spe.y)
-                spe_units=get_config_units(_config, key, 
-                                                    tag="si" if tag in ["S0B","S0N"] else "ne" if tag in ["Neon"] else tag.lower())
+                spe_units = get_config_units(_config, key, tag=units_tag(_config, tag, neon_tag))
                 spe_cal = calmodel1.apply_calibration_x(
                     spe, spe_units=spe_units)
                 if spe_units == "pixel":
@@ -355,7 +354,7 @@ Path(product["calmodels"]).mkdir(parents=True, exist_ok=True)
 
 try:
     df = pd.read_hdf(upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"], key="templates_read")
-    _config = load_config(os.path.join(config_root, config_templates))
+    _config = load_config(os.path.join(config_root, config_templates), si_tag)
     _ne_units = get_config_units(_config, key, tag="neon")
     _si_units = get_config_units(_config, key, tag="si")
     _skip = get_skip_reason(_config, key)

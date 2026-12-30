@@ -7,6 +7,7 @@ import ramanchada2.misc.constants as rc2const
 from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
+from calibration_plots import plot_neon_calibration
 from plot_style import panel_figsize, COLORS
 from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile,
                    load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_exclude,
@@ -46,38 +47,6 @@ def get_calibration_boundaries(model_ne):
     return (model.x.min(), model.x.max())
 
 
-def plot_calibration(model_ne, xmin_nm, xmax_nm, npoints=2000, ax=None):
-    try:
-        model = model_ne.model
-        x_range = np.linspace(xmin_nm, xmax_nm, npoints)
-        predicted_y = model(x_range)
-        diffs = np.diff(predicted_y)
-        is_nonmonotonic = diffs < 0  # True where decreasing     
-        nonmonotonic_count = np.count_nonzero(is_nonmonotonic)        
-        if np.any(is_nonmonotonic):
-            logger.debug(f"*** Number of non-monotonic points: {nonmonotonic_count} ****")
-
-        # Plot monotonic and non-monotonic segments
-        # one line for the monotonic part, one masked overlay for the decreasing steps
-        y_ok = np.where(np.append(~is_nonmonotonic, True), predicted_y, np.nan)
-        ax.plot(x_range, y_ok, color=COLORS["ok"], label="monotonic")
-        if nonmonotonic_count > 0:
-            # a step i is decreasing: mark both of its end points
-            bad = np.zeros(len(x_range), dtype=bool)
-            bad[:-1] |= is_nonmonotonic
-            bad[1:] |= is_nonmonotonic
-            ax.plot(x_range, np.where(bad, predicted_y, np.nan), color=COLORS["warn"], linewidth=2.0,
-                    label="non-monotonic")
-            ax.legend(loc="upper left")
-        # ax.scatter(x_range, predicted_y)
-        ax.set_ylabel("Calibrated wavelength / nm")
-        ax.set_xlabel("Wavelength / nm")
-        if nonmonotonic_count > 0:
-            ax.set_title(f"Number of non-monotonic points: {nonmonotonic_count} ")
-    except Exception as err:
-        logger.error(err)
-
-
 def test_shift(spe):
     if test_offset == 0:
         return spe
@@ -111,7 +80,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
     matched_peaks = None
     for group_keys, op_data in grouped_df:
         _success = False
-        fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3), layout="constrained")
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=panel_figsize(2, width=4.5), layout="constrained")
         laser_wl = int(group_keys[0])
         optical_path = group_keys[1]
 
@@ -198,8 +167,6 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             # now derive_model_curve finds peaks, fits peaks, matches peaks and derives the calibration curve
             # and model_neon.process() could be applied to Si or other spectra
             logger.info(model_neon1.model)
-            model_neon1.model.plot(ax=ax3)
-            
             model_neon1.matched_peaks["sample"] = "Ne"
             model_neon1.matched_peaks["optical_path"] = optical_path
             model_neon1.matched_peaks["laser_wl"] = laser_wl
@@ -209,6 +176,11 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             else:
                 matched_peaks = pd.concat([matched_peaks, model_neon1.matched_peaks])
             plt.show()
+            try:
+                plot_neon_calibration(model_neon1, title=f"{key} {laser_wl}nm {optical_path}")
+                plt.show()
+            except Exception as err:  # only a diagnostic figure, the calibration goes on
+                logger.exception(err)
             _success = True 
         except Exception:
             _success = False
@@ -220,7 +192,7 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         # The second step of the X calibration - Laser zeroing
 
         try:
-            fig, (ax, ax1) = plt.subplots(1, 2, figsize=panel_figsize(2, width=4.5), layout="constrained")
+            fig, ax = plt.subplots(figsize=panel_figsize(1, width=5.4), layout="constrained")
             find_kw = get_config_findkw(_config, key, "si")
             logger.debug(find_kw)
             # options for finding peaks    
@@ -262,10 +234,6 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             #self.fit_res = fit_res
             #return self.fit_res.to_dataframe_peaks()
 
-
-            # ne_calib.plot(ax=ax1, label="Ne calib")
-            # spe_sil_ne_calib.plot(ax=ax1, label="Si")
-            plot_calibration(model_neon1, min(ne_calib.x), max(ne_calib.x), ax=ax1)
 
 
             calmodel1.prominence_coeff = get_config_prominence_coeff(_config, key, "si")

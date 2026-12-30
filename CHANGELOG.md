@@ -55,6 +55,10 @@ calibration settings, and a shared publication-style figure setup.
   axis labels with quantity and unit, for example "Raman shift / cm⁻¹"; Arial with a DejaVu
   Sans fallback so that `cm⁻¹` renders; constrained layout; x-calibration curve drawn as one
   line with the non-monotonic part overlaid. The `spectraframe_load` figures stay full width.
+- **Neon calibration figure** (`src/calibration_plots.py`), instead of the two separate plots of
+  the calibration curve: all measured and reference peaks with lines between the matched ones,
+  the correction (reference − measured) and the residuals (reference − calibrated).
+  Tests: `tests/test_calibration_plots.py`.
 - **Calibration analysis figure**: size follows the number of labs, and the pairwise scatter has
   no legend for more than 6 labs (only the worst points are labeled).
 - The similarity heatmaps keep the `YlGnBu` colormap.

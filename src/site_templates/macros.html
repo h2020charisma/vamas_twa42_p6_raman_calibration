@@ -2,7 +2,7 @@
 {% if item.folded %}
 <details><summary>{{ item.caption }}</summary>
 {% endif %}
-<figure><a href="{{ root }}{{ item.path }}"><img src="{{ root }}{{ item.path }}" alt="{{ item.caption }}" loading="lazy"></a>
+<figure{% if item.get('tall') %} class="tall"{% endif %}><a href="{{ root }}{{ item.path }}"><img src="{{ root }}{{ item.path }}" alt="{{ item.caption }}" loading="lazy"></a>
 {% if not item.folded %}
 <figcaption>{{ item.caption }}</figcaption>
 {% endif %}

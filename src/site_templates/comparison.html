@@ -6,7 +6,10 @@
 <nav class="paths">{% for s in sections %}<a href="#{{ s.id }}">{{ s.heading }}</a> {% endfor %}</nav>
 {% for s in sections %}
 <section id="{{ s.id }}"><h2>{{ s.heading }}</h2>
-{% for f in s.figures %}{{ figure(f, root) }}{% endfor %}
+{% for f in s.figures %}
+{% if f.heading %}<h3 class="sample">{{ f.heading }}</h3>{% endif %}
+{{ figure(f, root) }}
+{% endfor %}
 </section>
 {% else %}
 <p>No figures.</p>

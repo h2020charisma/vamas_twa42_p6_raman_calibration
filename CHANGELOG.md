@@ -19,7 +19,8 @@ calibration settings, and a shared publication-style figure setup.
   if `release_enable` is true. Run it after `pipeline.yaml` and `pipeline.twinning.yaml`; it stops if results
   are missing or the twinning is older than the calibration. These two make no site and no release any more.
 - `calibration_verify_xy` shows the similarity of the spectra for all three stages: original, x-calibrated
-  and with both corrections.
+  and with both corrections. The site shows only this figure, not that of `calibration_verify_x`, in full size and
+  under a heading with the sample.
 - `release.py` copies only the site, to `release_folder/site`; other files there are not touched.
 - The reports in the sites have no full local paths, only paths relative to the data and results folders.
 - `spectraframe_load.xlsx` and `overview.xlsx` have the file names relative to `config_root`; the `.h5` files keep the full paths.

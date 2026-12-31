@@ -255,10 +255,14 @@ class Site:
                                for task in ("calibration_analysis", "resolution_compare")], ignore_index=True)
         sections = []
         for kind, heading in COMPARISON:
-            rows = figures[figures["kind"] == kind].to_dict("records")
+            rows = figures[figures["kind"] == kind]
+            if kind == "similarity":  # the figure of xy has the x-calibrated spectra too
+                rows = rows[(rows["mode"] == "xy") | ~rows["sample"].isin(rows.loc[rows["mode"] == "xy", "sample"])]
+            rows = rows.to_dict("records")
             if rows:
                 sections.append({"id": kind, "heading": heading, "figures": [
-                    {"path": r["path"], "folded": kind in ("heatmap", "spectra"),
+                    {"path": r["path"], "folded": kind in ("heatmap", "spectra"), "tall": kind == "similarity",
+                     "heading": clean(r["sample"]) if kind == "similarity" else "",
                      "caption": ", ".join(p for p in (clean(r["sample"]), r["title"],
                                                       "" if pd.isna(r["laser_wl"]) else f"{r['laser_wl']:.0f} nm") if p)}
                     for r in rows]})

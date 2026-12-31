@@ -102,7 +102,8 @@ def upstream(tmp_path, fig):
         "spectrares_*": {f"spectrares_{key}": {"nb": file("r.html", CDN), "figures": figures("f3", key=key)}},
         "spectranexus_*": {f"spectranexus_{key}": {"nb": file("n.html", CDN), "nexus": str(run / "none")}},
         "calibration_verify_*": {f"calibration_verify_{m}": {"nb": file(f"v{m}.html", CDN), "figures": figures(
-            f"v{m}", ("samples", {**op, "key": key}), ("similarity", {"sample": "PST"}), mode=m)} for m in ("x", "xy")},
+            f"v{m}", ("samples", {**op, "key": key}), ("similarity", {"sample": "PST"}),
+            *([("similarity", {"sample": "CAL"})] if m == "x" else []), mode=m)} for m in ("x", "xy")},
         "calibration_analysis": {"nb": file("a.html"), "matched_peaks": file("m.csv"), "figures": figures("f4")},
         "resolution_compare": {"nb": file("rc.html"), "summary": file("s.csv"), "envelope": file("e.csv"),
                                "figures": figures("f5", ("resolution_curves", {"laser_wl": 785}))},
@@ -126,6 +127,11 @@ def test_site_is_complete_and_self_contained(tmp_path, upstream):
     assert "a &lt; b" in (site / "instruments" / "P6_0402.html").read_text(encoding="utf-8")
     index = (site / "index.html").read_text(encoding="utf-8")
     assert index.index("P6_0402.html") < index.index("P6_0701.html")
+    # one similarity figure for each sample: original, x and xy; that of x only if there is no other
+    comparison = (site / "comparison.html").read_text(encoding="utf-8")
+    assert "similarity_PST_xy.png" in comparison and "similarity_PST_x.png" not in comparison
+    assert "similarity_CAL_x.png" in comparison and comparison.count('class="tall"') == 2
+    assert '<h3 class="sample">PST</h3>' in comparison and '<h3 class="sample">CAL</h3>' in comparison
     moved = site.rename(tmp_path / "elsewhere")
     assert site_builder.check_links(moved) == []
 

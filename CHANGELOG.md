@@ -61,6 +61,7 @@ calibration settings, and a shared publication-style figure setup.
   - Smaller default peak window for neon; configurable noise threshold for neon and silicon;
     option `neon_exclude` to leave out neon reference lines.
   - Preferred intensity standard (`intensity_standard` in the configuration).
+  - Optional fit of the logarithm of the intensity standard (`intensity_fit` in the configuration).
   - Silicon is cut to the same range (`si_window`, default ±50 cm⁻¹, was ±100) and its peak is found
     with the same options in the laser zeroing and in `calibration_verify`.
   - The calibration models saved by the pipeline are loaded with pickle allowed.

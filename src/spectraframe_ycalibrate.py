@@ -13,7 +13,7 @@ import pickle
 import warnings
 from utils import (
     toc_heading, get_config_units, init_logging, find_intensity_standards, get_skip_reason,
-    get_intensity_standard, calibrate_sample, trim_sample, average_spe, INTENSITY_STANDARDS_FILE
+    get_intensity_standard, get_intensity_fit, calibrate_sample, trim_sample, average_spe, INTENSITY_STANDARDS_FILE
     )
 from status_utils import compare_intensity_standards, intensity_factor
 from IPython.display import display
@@ -39,7 +39,7 @@ warnings.filterwarnings('ignore')
 toc_heading(f"Relative intensity calibration {key}")
 
 
-def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
+def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0, fit="certificate"):
     if cert_srm is None:
         return None, spe_srm
     srm = spe_srm.trim_axes(method="x-axis", boundaries=cert_srm.raman_shift)
@@ -53,7 +53,11 @@ def create_ycal(spe_srm, xcalmodel=None, cert_srm=None, window_length=0):
         srm_calibrated = srm_calibrated.smoothing_RC1(
             method="savgol", window_length=window_length, polyorder=3)
         srm_calibrated.y = maxy*srm_calibrated.y/max(srm_calibrated.y)
-    ycal = YCalibrationComponent(cert_srm.wavelength, srm_calibrated, cert_srm)
+    ycal = YCalibrationComponent(cert_srm.wavelength, srm_calibrated, cert_srm, model_method=fit)
+    # a ramanchada2 without this fit interpolates and says nothing
+    if fit == "log" and not getattr(ycal.model, "equation", "").startswith("np.exp("):
+        logger.warning(f"{cert_srm.id}: the logarithm was not fitted (too few points, or ramanchada2 without "
+                       "this fit), the measured spectrum is interpolated")
     return ycal, srm_calibrated
 
 
@@ -134,6 +138,7 @@ def main(df, calmodel_path, config):
             continue
         certs = certificates.get_certificates(wavelength=laser_wl)
         standards = find_intensity_standards(df_bkg_substracted, laser_wl, optical_path, certs)
+        fit = get_intensity_fit(config, key, optical_path)
         ycalmodels = {}
         for cert in certs:
             if cert not in standards:
@@ -158,7 +163,7 @@ def main(df, calmodel_path, config):
             # reference with the certificate's own functional form, which denoises
             # analytically (and does not distort the amplitude as smoothing did).
             ycal, _ = create_ycal(
-                srm_spe, xcalmodel=xcalmodel, cert_srm=certs[cert], window_length=0)
+                srm_spe, xcalmodel=xcalmodel, cert_srm=certs[cert], window_length=0, fit=fit)
             # save y model
             with open(os.path.join(product["ycalmodels"],
                                     f"ycalmodel_{laser_wl}_{optical_path}_{cert}.pkl"), "wb") as f:

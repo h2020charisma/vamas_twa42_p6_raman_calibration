@@ -240,6 +240,19 @@ def test_preferred_intensity_standard(value, expected):
     assert utils.get_intensity_standard(config, "A", "OP4") == expected
 
 
+@pytest.mark.parametrize("value, expected", [
+    (None, "certificate"), ("log", "log"), ({"optical_paths": {"OP4": "log"}}, "log"),
+    ({"optical_paths": {"OP3": "log"}}, "certificate")])
+def test_fit_of_the_intensity_standard(value, expected):
+    config = {"templates": {"A": {} if value is None else {"intensity_fit": value}}}
+    assert utils.get_intensity_fit(config, "A", "OP4") == expected
+
+
+def test_unknown_fit_of_the_intensity_standard_is_an_error():
+    with pytest.raises(ValueError, match="intensity_fit"):
+        utils.get_intensity_fit({"templates": {"A": {"intensity_fit": "logarithm"}}}, "A", "OP4")
+
+
 @pytest.mark.parametrize("used, expected", [(None, [NIR, SRM]), (NIR, [NIR, SRM]), (SRM, [SRM, NIR])])
 def test_the_used_standard_is_loaded_first(tmp_path, used, expected):
     for cert in (SRM, NIR):

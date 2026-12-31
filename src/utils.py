@@ -373,6 +373,20 @@ def get_intensity_standard(_config, key, optical_path):
     return preferred
 
 
+def get_intensity_fit(_config, key, optical_path):
+    """How the measured intensity standard is fitted, model_method of YCalibrationComponent.
+
+    "intensity_fit": "log" or, for one optical path, {"optical_paths": {"OP3": "log"}}.
+    "certificate" (the equation of the certificate) if not set.
+    """
+    fit = _config.get("templates", {}).get(key, {}).get("intensity_fit")
+    if isinstance(fit, dict):
+        fit = fit.get("optical_paths", {}).get(optical_path)
+    if fit not in (None, "certificate", "log"):
+        raise ValueError(f"{key} {optical_path}: intensity_fit is {fit!r}, expected 'certificate' or 'log'")
+    return fit or "certificate"
+
+
 def get_figure_sample(_config, key):
     """Sample in the figure of the intensity calibration, "figure_sample" of the participant, or next to
     "templates" for all: {"tag": "CAL", "zoom": [250, 800]}. {} if not set, see plot_intensity_calibration.

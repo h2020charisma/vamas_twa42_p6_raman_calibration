@@ -84,6 +84,12 @@ material (already x-calibrated — see [`docs/xcalibration.md`](xcalibration.md)
    analytic fit existed, which distorted amplitude and was dropped (see
    git history of `spectraframe_ycalibrate.py`, "drop the savgol
    pre-smoothing of the SRM").
+   With `model_method="log"` (`intensity_fit` in the configuration, see
+   [`README_config.md`](../README_config.md)) a polynomial is fitted to the
+   *logarithm* of the measured reference instead, weighted with the square
+   root of the intensity and without points below 0.5 % of the maximum. The
+   curve is always positive, so the factor has no pole where the signal is
+   weak; the noise there is still amplified.
 3. **Compute the per-wavelength intensity factor** (`safe_factor`): the
    ratio of the certificate's true response to the (denoised) measured
    response,

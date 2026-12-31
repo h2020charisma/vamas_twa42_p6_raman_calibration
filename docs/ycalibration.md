@@ -141,7 +141,8 @@ Differences between the objectives are then not corrected.
   measured of each point; 1 at 1000 cm⁻¹. Where the measured standard is close to zero the factor is
   large, and noise is multiplied by it.
 - **(c) Polystyrene** (paracetamol if there is no polystyrene) before and after the correction, both
-  normalized to the band next to 1000 cm⁻¹, so that the change of the other bands is visible.
+  normalized to the band next to 1000 cm⁻¹, so that the change of the other bands is visible. The panel
+  next to it enlarges the C–H bands (2800–3100 cm⁻¹); it is empty if the spectrum does not reach them.
 
 ## Do the lasers agree after the correction?
 

@@ -81,7 +81,7 @@ calibration settings, and a shared publication-style figure setup.
   `calibration_verify` (`xy`) reports, instead of the three panels
   with twin axes: the certified curve, the measured standard and the curve fitted to it with the
   deviation (measured − fit), the correction factor, and polystyrene (paracetamol if there is none)
-  before and after the correction, normalized to the same band.
+  before and after the correction, normalized to the same band, with the C–H bands enlarged next to it.
 - **Comparison of the lasers** in the `calibration_verify` report for `xy`: polystyrene, paracetamol and
   calcite measured at 532 and 785 nm, before and after the intensity correction, with tables of band areas.
 - `calibration_verify` finds the reference bands of polystyrene and calcite by `pst_tag` and `calcite_tag` of

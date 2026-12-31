@@ -16,12 +16,15 @@ product = None
 upstream = None
 title = ""
 context = ""
+config_root = None
+config_output = None
 # -
 
 logger = init_logging(Path(product["nb"]).parent, "twinning_site.log")
 
 toc_heading("Twinning site", "h1")
-result = site_builder.build_twinning(upstream, product["site"], title, context)
+result = site_builder.build_twinning(upstream, product["site"], title, context,
+                                     roots=[config_root, config_output])
 display(HTML(f"<p>{result['pages']} pages, {result['files']} files, {result['megabytes']:.0f} MB. {context}.</p>"))
 for message in result["warnings"]:
     logger.warning(message)

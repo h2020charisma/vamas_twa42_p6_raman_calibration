@@ -76,6 +76,11 @@ def load_stage(tmp_path, monkeypatch):
         exec(compile(f"{head}\nglobals().update(_injected)\n{body}", "spectraframe_load.py", "exec"),
              {"__name__": "load_stage", "_injected": injected})
         df = pd.read_hdf(injected["product"]["h5"], key="templates_read")
+        # full paths only in the .h5, the next tasks need them; the workbook is released
+        table = pd.read_excel(injected["product"]["xlsx"])
+        assert len(table) == len(df) and "short.txt" in set(table["file_name"])
+        assert "short.txt" in " ".join(table["spectrum"].astype(str))
+        assert not table.astype(str).apply(lambda column: column.str.contains(folder.name, regex=False)).values.any()
         return df.loc[df["background"] == "BACKGROUND_SUBTRACTED"]
 
     return _run

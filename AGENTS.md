@@ -62,7 +62,7 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
   - `spectraframe_tips.py` → TiPS quick-look listing of loaded TiPS rows
   - `twinning.py`, `twinning_utils.py` → CWA 18134 twinning (CF + Q_HI per
     reference/twinned pair, with `ramanchada2.protocols.twinning.TwinningComponent`)
-  - `qmatch.py`, `release.py` → matching QC, release copy
+  - `qmatch.py`, `release.py` → matching QC, copy of the site to `release_folder/site`
   - `results_site.py`, `twinning_site.py`, `site_builder.py`, `site_templates/` → all results as one self-contained folder of static
     pages (`processed_*/site`, `processed_*/twinning/site`); copies the products of the other tasks, calculates and draws nothing
   - `figure_files.py` → figures of a task saved as files with an index `figures.csv` (product `figures`)

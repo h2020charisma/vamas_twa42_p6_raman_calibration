@@ -428,12 +428,37 @@ def relative_path(path, root):
         return path
 
 
+# full path of Windows: everything up to the last separator, with single or doubled backslashes
+FULL_PATH = re.compile(r"(?<![A-Za-z0-9+/])[A-Z]:(?:\\+|/(?!/))(?:[^\s\\/:*?\"'<>|&,;]+(?:\\+|/))*")
+
+
+def without_local_paths(text, roots=()):
+    """Paths relative to the given folders; of other full paths only the file name stays."""
+    # in the code of a report each \\\\ of a path is a coloured element of its own
+    text = re.sub(r'</span><span class="se">(\\\\)</span><span class="s[12]">', lambda m: m[1], text)
+    for root in sorted({str(r) for r in roots if r}, key=len, reverse=True):
+        parts = [re.escape(p) for p in re.split(r"[\\/]+", root) if p]
+        start = "/" if root.startswith("/") else ""
+        pattern = start + r"(?:\\+|/)".join(parts)
+        text = re.sub(pattern + r"(?:\\+|/)", "", text, flags=re.I)
+        text = re.sub(pattern + r"(?![\w.-])", ".", text, flags=re.I)  # the folder itself
+    return FULL_PATH.sub("", text)
+
+
 def paths_relative_to_root(df, root, columns=("file_name", "background_file", "file")):
     """Copy of ``df`` with the path columns relative to ``root``, for display only."""
     shown = df.copy()
     for col in columns:
         if col in shown.columns:
             shown[col] = shown[col].map(lambda p: relative_path(p, root))
+    return shown
+
+
+def table_for_excel(df, root):
+    """Copy of ``df`` for a workbook: paths relative to ``root``, also those in the history of the spectra."""
+    shown = paths_relative_to_root(df, root)
+    if "spectrum" in shown.columns:
+        shown["spectrum"] = [without_local_paths(str(s), [root]) if hasattr(s, "x") else s for s in shown["spectrum"]]
     return shown
 
 

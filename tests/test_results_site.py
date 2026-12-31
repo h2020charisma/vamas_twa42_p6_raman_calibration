@@ -16,6 +16,7 @@ sys.path.insert(0, str(SRC))
 
 import site_builder  # noqa: E402
 from figure_files import FigureFiles, read_index  # noqa: E402
+from utils import without_local_paths  # noqa: E402
 
 CDN = '<html><head><script src="https://cdnjs.cloudflare.com/x/require.min.js"></script></head><body>report</body></html>'
 USED, OTHER = "NIST785_SRM2241", "NIR785_EL0-9002A"
@@ -222,3 +223,33 @@ def test_no_task_is_its_own_upstream():
             upstream = task.get("upstream") or []
             patterns = [upstream] if isinstance(upstream, str) else upstream
             assert not any(fnmatch(task.get("name", ""), pattern) for pattern in patterns), task["name"]
+
+
+@pytest.mark.parametrize("text, expected", [
+    (r"read D:\my data\P6\10_1\a b.txt now", r"read 10_1\a b.txt now"),
+    (r"PosixPath('D:\\my data\\P6\\10_1\\a.txt')", r"PosixPath('10_1\\a.txt')"),
+    (r'<span class="s2">&quot;D:</span><span class="se">\\</span><span class="s2">my data</span><span class="se">\\</span>'
+     r'<span class="s2">P6</span><span class="se">\\</span><span class="s2">out&quot;</span>', '<span class="s2">&quot;out&quot;</span>'),
+    ("folder d:/my data/P6, ok", "folder ., ok"),
+    (r"D:\data\P6_other", "P6_other"),
+    (r"C:\Users\me\Temp\ipykernel_1\22.py:61: UserWarning", "22.py:61: UserWarning"),
+    ("https://doi.org/10.1/x P6: 1/2 CWA:/x", "https://doi.org/10.1/x P6: 1/2 CWA:/x"),
+])
+def test_no_full_local_paths(text, expected):
+    assert without_local_paths(text, [r"D:\my data\P6", None]) == expected
+
+
+def test_only_the_site_is_released(tmp_path, twinning):
+    site, release = tmp_path / "ts", tmp_path / "release"
+    site_builder.build_twinning(twinning, site, "Twinning", "")
+    (release / "P6_0701").mkdir(parents=True)
+    (release / "P6_0701" / "old.html").write_text("old release")
+    for _ in range(2):
+        site_builder.publish(site, release)
+        (release / "site" / "left.txt").write_text("x")
+    site_builder.publish(site, release)
+    assert sorted(p.name for p in release.iterdir()) == ["P6_0701", "site"]
+    assert {p.relative_to(site) for p in site.rglob("*")} == {p.relative_to(release / "site") for p in (release / "site").rglob("*")}
+    (release / "site" / "site.txt").unlink()
+    with pytest.raises(ValueError):
+        site_builder.publish(site, release)

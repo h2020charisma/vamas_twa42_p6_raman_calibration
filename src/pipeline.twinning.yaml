@@ -116,5 +116,8 @@ tasks:
     params:
       title: "VAMAS TWA 42 Project 6: twinning of Raman instruments (CWA 18134)"
       context: "Match mode {{match_mode}}, interpolator {{interpolator}}, Ne peak fitting {{fit_ne_peaks}}"
+      # paths in the reports are shown relative to these folders
+      config_root: "{{config_root}}"
+      config_output: "{{config_output}}"
     nbconvert_export_kwargs:
       exclude_input: True

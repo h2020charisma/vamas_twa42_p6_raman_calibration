@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 from plot_style import panel_figsize, COLORS, xaxis_label, legend_below
 import pandas as pd
 from utils import (
-    toc, toc_anchor, relative_path, paths_relative_to_root, toc_entry, toc_link, toc_heading, toc_collapsible
+    toc, toc_anchor, relative_path, paths_relative_to_root, table_for_excel, toc_entry, toc_link, toc_heading, toc_collapsible
     )
 import numpy as np
 
@@ -135,7 +135,7 @@ for group_keys, sample_data in grouped_df:
         print("No rows found with 'BACKGROUND_ONLY'.")
 
 df.to_hdf(product["h5"], key='templates_read', mode='w')
-df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)    
+table_for_excel(df, config_root).to_excel(product["xlsx"], sheet_name='templates_read', index=False)    
 
 df_bkg_subtracted = df.loc[df["background"] == "BACKGROUND_SUBTRACTED"]
 for index, row in df_bkg_subtracted.iterrows():
@@ -207,7 +207,7 @@ if "trim_axes" in entry.get("preprocess", {}) and "spectrum" in df.columns:
     df["spectrum"] = df.apply(trim_axes, axis=1, config=entry)
 
 df.to_hdf(product["h5"], key='templates_read', mode='w')
-df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)    
+table_for_excel(df, config_root).to_excel(product["xlsx"], sheet_name='templates_read', index=False)    
 
 toc_heading("Merge of repeated spectra", "h2")
 toc_heading("One spectrum of each sample measured several times (same laser, optical path and laser power): "
@@ -255,4 +255,4 @@ if merged_rows:
     print(f"{len(merged_rows)} merged spectra added")
     df = pd.concat([df, pd.DataFrame(merged_rows)], ignore_index=True)
     df.to_hdf(product["h5"], key='templates_read', mode='w')
-    df.to_excel(product["xlsx"], sheet_name='templates_read', index=False)
+    table_for_excel(df, config_root).to_excel(product["xlsx"], sheet_name='templates_read', index=False)

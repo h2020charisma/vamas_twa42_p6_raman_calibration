@@ -33,20 +33,13 @@ def test_spectranexus_task_exists_with_expected_upstream():
     assert "manifest" in task["product"]
 
 
-def test_release_runs_after_spectranexus():
+def test_release_copies_the_site():
+    """The site must be made after the NeXus files and the slides, or it silently ships without them."""
     tasks = _load_tasks()
     release = next((t for t in tasks if t.get("source") == "release.py"), None)
     assert release is not None, "release.py task missing from pipeline.yaml"
-    assert "spectranexus_*" in release["upstream"]
-
-
-def test_release_runs_after_slides():
-    """The deck must exist before release copies it, or the release folder
-    silently ships without a presentation."""
-    tasks = _load_tasks()
-    release = next((t for t in tasks if t.get("source") == "release.py"), None)
-    assert release is not None
-    assert "slides" in release["upstream"]
+    assert release["upstream"] == ["results_site"]
+    assert {"spectranexus_*", "slides"} <= set(_find(tasks, "results_site")["upstream"])
 
 
 def test_pipeline_yaml_is_valid_yaml():

@@ -17,6 +17,9 @@ calibration settings, and a shared publication-style figure setup.
   `results_site` includes and links it if it is there; build it again after a new twinning (`--force`).
 - `calibration_verify_xy` shows the similarity of the spectra for all three stages: original, x-calibrated
   and with both corrections.
+- `release.py` copies only the site, to `release_folder/site`; other files there are not touched.
+- The reports in the sites have no full local paths, only paths relative to the data and results folders.
+- `spectraframe_load.xlsx` and `overview.xlsx` have the file names relative to `config_root`; the `.h5` files keep the full paths.
 - The participants status names the samples by their tags in `env.yaml` in all texts.
 - The error of each reference peak is one table of colours, instruments by reference peaks, instead of one
   small plot per peak with its own scale.

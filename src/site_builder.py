@@ -3,6 +3,7 @@
 The folder is self-contained: every link is relative and leads to a file in it, and nothing is loaded
 from the internet. `check_links` verifies this after each build.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ import pandas as pd
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from figure_files import read_index
+from utils import without_local_paths
 
 TEMPLATES = Path(__file__).parent / "site_templates"
 NAV = [("Instruments", "index.html"), ("Comparison", "comparison.html"), ("Reports and files", "reports.html")]
@@ -76,6 +78,19 @@ def without_scripts_from_internet(html):
     return re.sub(r'<script[^>]*\ssrc="https?://[^"]*"[^>]*>\s*</script>', "", html)
 
 
+def publish(site, folder):
+    """Replace the folder `site` in the release folder by this one; nothing else there is touched."""
+    source, target = Path(str(site)), Path(str(folder)) / "site"
+    if not (source / MARKER).is_file():
+        raise ValueError(f"{source} is not a site made by build")
+    if target.is_dir() and any(target.iterdir()) and not (target / MARKER).is_file():
+        raise ValueError(f"{target} has files that are not from a release, it is not overwritten")
+    if target.is_dir():
+        shutil.rmtree(target)
+    shutil.copytree(source, target)
+    return target
+
+
 def check_links(folder):
     """Links that lead to no file of the folder, and pages, scripts or images loaded from elsewhere."""
     folder, problems = Path(folder).resolve(), []
@@ -97,7 +112,12 @@ def check_links(folder):
 
 
 class Site:
-    def __init__(self, upstream, folder, title, context, nav=NAV):
+    def __init__(self, upstream, folder, title, context, nav=NAV, roots=()):
+        code = Path(__file__).parent
+        self.roots = [*roots, code]
+        for root in filter(None, roots):  # some reports show the path from the folder of the code
+            if Path(root).anchor.lower() == code.anchor.lower():
+                self.roots.append(os.path.relpath(root, code))
         self.upstream, self.folder, self.warnings = upstream, Path(str(folder)), []
         self.env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, undefined=StrictUndefined,
                                trim_blocks=True, lstrip_blocks=True)
@@ -130,8 +150,11 @@ class Site:
             self.warnings.append(f"{source.name} is missing, not in the site ({target})")
             return None
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.suffix == ".html":
-            path.write_text(without_scripts_from_internet(source.read_text(encoding="utf-8")), encoding="utf-8")
+        if path.suffix in (".html", ".csv", ".json"):
+            with open(source, encoding="utf-8", newline="") as f:
+                text = without_local_paths(f.read(), self.roots)
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                f.write(without_scripts_from_internet(text) if path.suffix == ".html" else text)
         else:
             shutil.copy2(source, path)
         return target
@@ -267,14 +290,15 @@ class Site:
         return [r for r in reports if r[1]], [t for t in tables if t[1]]
 
 
-def build(upstream, folder, title, context, twinning=None):
+def build(upstream, folder, title, context, twinning=None, roots=()):
     """Make the site; returns the number of pages and files, the size and the warnings.
 
     twinning: folder of the site made by `build_twinning`. If it is there, it is copied and linked from the table.
+    roots: folders of the data and the results; paths in the reports are shown relative to them.
     """
     has_twinning = twinning is not None and (Path(str(twinning)) / MARKER).is_file()
     nav = [*NAV, ("Twinning", "twinning/index.html")] if has_twinning else NAV
-    site = Site(upstream, folder, title, context, nav=nav)
+    site = Site(upstream, folder, title, context, nav=nav, roots=roots)
     tables = pd.read_excel(str(upstream["participants_status"]["data"]), sheet_name=None)
     site.prepare()
     verified = pd.concat([site.figures(products, "figures/comparison")
@@ -334,9 +358,9 @@ def pair_mode(site, row, mode, products, sheets):
     return {"mode": mode, "heading": MODES[mode], "row": row, "figures": figures, "tables": tables}
 
 
-def build_twinning(upstream, folder, title, context):
+def build_twinning(upstream, folder, title, context, roots=()):
     """Make the site of the twinning (CWA 18134) from the products of twinning.py; returns the same as `build`."""
-    site = Site(upstream, folder, title, context, nav=[("Pairs", "index.html")])
+    site = Site(upstream, folder, title, context, nav=[("Pairs", "index.html")], roots=roots)
     site.prepare()
     products = {mode: upstream["twinning_*"][f"twinning_{mode}"] for mode in MODES}
     sheets = {mode: pd.read_excel(str(p["results_xlsx"]), sheet_name=None) for mode, p in products.items()}

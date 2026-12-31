@@ -8,7 +8,7 @@ import json
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible
     )
-from utils import read_template, get_config_excludecols, get_skip_reason, load_spectrum, parse_numeric_value
+from utils import read_template, get_config_excludecols, get_skip_reason, load_spectrum, parse_numeric_value, table_for_excel
 import traceback
 import pandas as pd
 
@@ -176,7 +176,7 @@ summary_counts = (
 )
 display(summary_counts)
 
-all_df.to_excel(product["data"], index=False)
+table_for_excel(all_df, config_root).to_excel(product["data"], index=False)
 
 
 with pd.ExcelWriter(

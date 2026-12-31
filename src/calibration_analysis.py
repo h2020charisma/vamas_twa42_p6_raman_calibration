@@ -8,6 +8,7 @@ from matched_peaks_analysis import (
 )
 from IPython.display import display
 import matplotlib.pyplot as plt
+from figure_files import FigureFiles
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible,
     get_config_units, init_logging
@@ -24,6 +25,7 @@ context = ""
 # -
 
 logger = init_logging(Path(product["nb"]).parent , f"calibration_analysis.log")
+figures = FigureFiles(product.get("figures"))
 
 
 toc_heading(f"Calibration analysis","h1")
@@ -69,6 +71,7 @@ try:
         try:
             fig = plot_calibration_analysis(
                 mp,  units=units, output_path=product["analysis"])
+            figures.save(fig, "peak_errors", "Peak errors before and after the calibration", sample=sample)
             plt.show()
         except Exception as err:
             logger.error(err)
@@ -79,6 +82,7 @@ try:
             try:
                 fig, stability_summary = plot_peak_stability_across_providers(
                     mp, units=units)
+                figures.save(fig, "peak_stability", "Error of each reference peak in all instruments", sample=sample)
                 plt.show()
                 toc_collapsible("Table", stability_summary._repr_html_())
             except Exception as err:

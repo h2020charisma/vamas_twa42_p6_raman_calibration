@@ -82,7 +82,7 @@ for key in dataset_key:
                 None if resolution is None or resolution.empty else resolution.iloc[0],
                 select(matched, optical_path, laser_wl), status_utils.units_of(_config, key, sample_tags), float(max_error),
                 get_skip_reason(_config, key),
-                _config["templates"][key].get("relative_laser_power", False))
+                _config["templates"][key].get("relative_laser_power", False), titles)
             rows.append({"key": key, **row})
         except Exception:
             logger.error(f"{key} {laser_wl} {optical_path}")
@@ -126,7 +126,7 @@ for sample in status_utils.SAMPLES:
     snr_table[titles[sample]] = status.get(f"snr_{sample}")
 NUMBERS = {"error_before": "Mean peak error before, cm-1", "error_after": "Mean peak error after, cm-1",
            "neon_error_nm": "Median Ne error after, nm", "neon_width_nm": "Widest Ne line, nm", "resolution": "Spectral resolution, cm-1",
-           "pst_ratio_before": "Polystyrene 1602/1001 before", "pst_ratio_after": "Polystyrene 1602/1001 corrected"}
+           "pst_ratio_before": f"{pst_tag} 1602/1001 before", "pst_ratio_after": f"{pst_tag} 1602/1001 corrected"}
 numbers_table = status[[*ID, "grating"]].rename(columns={**ID, "grating": "Grating"})
 for column, title in NUMBERS.items():
     numbers_table[title] = pd.to_numeric(status[column]).round(3) if column in status else None
@@ -175,12 +175,12 @@ toc_heading("Status of the participants' data", "h1")
 display(HTML(f"<p>{escape(context)}. {status["key"].nunique()} data sets, {status["laser_wl"].notna().sum()} combinations of laser and "
              "optical path: " + ", ".join(f"{(status['overall'] == s).sum()} {s.lower()}" for s in order) + ".</p>"))
 display(HTML(
-    f"<p><b>Good</b>: the mean error of the calcite, polystyrene, paracetamol and silicon peaks after calibration is at most "
+    f"<p><b>Good</b>: the mean error of the {escape(', '.join(titles[s] for s in ('CAL', 'PST', 'APAP', 'S0B', 'S0N')))} peaks after calibration is at most "
     f"{float(max_error):g} cm⁻¹ (a limit chosen for this table, not one of the standard), the intensity correction works, the "
     "Ne lines are narrower than the CWA 18133 limit (0.8 nm), the signal to noise is above 8 and nothing is needed for the calibration. <b>Usable, with remarks</b>: calibrated, see the problems and "
-    "what is needed. <b>Not calibrated</b>: no Neon or silicon, or the calibration failed. <b>Calibration spectra only</b>: "
+    f"what is needed. <b>Not calibrated</b>: no {escape(neon_tag)} or {escape(si_tag)}, or the calibration failed. <b>Calibration spectra only</b>: "
     "the samples are measured and calibrated on another optical path. <b>Not used</b>: left out on purpose.</p>"
-    f"<p><b>Twinning</b> does not count for the overall state. <b>Data complete</b>: TiPS TiO₂ at {status_utils.MIN_POWERS} or more laser powers with "
+    f"<p><b>Twinning</b> does not count for the overall state. <b>Data complete</b>: {escape(ti_tag)} at {status_utils.MIN_POWERS} or more laser powers with "
     "background, power in mW and exposure time, and both calibrations work. <b>Usable, with remarks</b>: can be twinned with what is "
     f"there, without background or with only {status_utils.MIN_USABLE_POWERS} laser powers. The powers may differ between instruments.</p>"))
 show(summary_table)

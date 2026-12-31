@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{% block name %}{% endblock %} | {{ title }}</title>
+<link rel="stylesheet" href="{{ root }}assets/site.css">
+</head>
+<body>
+<header>
+<a class="home" href="{{ root }}index.html">{{ title }}</a>
+<nav>{% for name, path in nav %}<a href="{{ root }}{{ path }}">{{ name }}</a> {% endfor %}</nav>
+</header>
+<main>
+{% block content %}{% endblock %}
+</main>
+<footer>{{ date }}. {{ context }}.{% for name, value in versions.items() %} {{ name }} {{ value }}{{ "." if loop.last else "," }}{% endfor %}</footer>
+<script src="{{ root }}assets/site.js"></script>
+</body>
+</html>

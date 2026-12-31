@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt
 import traceback
 import os.path
 from IPython.display import display, HTML
+from figure_files import FigureFiles
 from utils import toc_heading, init_logging
 
 # + tags=["parameters"]
@@ -29,6 +30,7 @@ neon_tag = "Neon"
 
 
 logger = init_logging(Path(product["nb"]).parent, "resolution_compare.log")
+figures = FigureFiles(product.get("figures"))
 
 # fixed categorical palette (8 CVD-safe hues); hues are assigned to
 # instruments in stable (sorted) order so an instrument keeps its identity
@@ -168,6 +170,7 @@ def plot_sres_bars(summary):
     ax.grid(axis="y", **GRID_KW)
     ax.tick_params(axis="x", rotation=45)
     plt.tight_layout()
+    figures.save(fig, "resolution_bars", "Spectral resolution of all instruments")
     plt.show()
     caption(
         "<b>Figure 1.</b> Spectral resolution (CWA 18133 §3.1.10) of each "
@@ -253,6 +256,7 @@ try:
             envelope.insert(0, "laser_wl", laser_wl)
             envelopes.append(envelope)
         plt.tight_layout()
+        figures.save(fig, "resolution_curves", "Spectral distribution and resolution curves", laser_wl=laser_wl)
         plt.show()
         caption(
             f"<b>Figure {laser_wl}.1.</b> Left: spectral distribution curve "
@@ -282,6 +286,7 @@ try:
         fig, ax3 = plt.subplots(figsize=(7.5, 4))
         overlay(ax3, curves_wl, "sped_sres", styles, "SpeD:SRes", "SpeD:SRes curves")
         plt.tight_layout()
+        figures.save(fig, "sped_sres", "Spectral distribution divided by the resolution", laser_wl=laser_wl)
         plt.show()
         caption(
             f"<b>Figure {laser_wl}.2.</b> SpeD:SRes = spectral distribution "

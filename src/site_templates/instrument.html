@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "macros.html" import figure, state %}
+{% block name %}{{ key }}{% endblock %}
+{% macro facts(heading, values) %}
+{% if values %}
+<div><h3>{{ heading }}</h3><table>{% for k, v in values.items() %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+{% endmacro %}
+{% block content %}
+<h1 id="top">{{ key }}</h1>
+{% if paths | length > 1 %}
+<nav class="paths">{% for p in paths if p.status['Laser, nm'] | clean %}<a href="#{{ p.status['Optical path'] }}-{{ p.status['Laser, nm'] | clean }}">{{ p.status['Optical path'] }}, {{ p.status['Laser, nm'] | clean }} nm</a> {% endfor %}</nav>
+{% endif %}
+{% if reports %}
+<p>Full reports: {% for name, path in reports %}<a href="{{ root }}{{ path }}">{{ name }}</a>{{ "" if loop.last else ", " }}{% endfor %}</p>
+{% endif %}
+{% if notes %}
+<details><summary>Notes on the data</summary>{% for n in notes %}<p>{{ n }}</p>{% endfor %}</details>
+{% endif %}
+{% for p in paths %}
+{% set s = p.status %}
+<section{% if s['Laser, nm'] | clean %} id="{{ s['Optical path'] }}-{{ s['Laser, nm'] | clean }}"{% endif %}>
+<h2>{{ s['Optical path'] | clean }}{% if s['Laser, nm'] | clean %}, {{ s['Laser, nm'] | clean }} nm{% endif %} {{ state(s['Overall']) }}</h2>
+{% if s['Instrument'] | clean %}<p>{{ s['Instrument'] | clean }}</p>{% endif %}
+<dl>
+{% for name in ['What is good', 'Problems', 'Needed for calibration (CWA 18133)', 'Needed for twinning (CWA 18134)'] if s[name] | clean %}
+<dt>{{ name }}</dt><dd>{{ s[name] | clean }}</dd>
+{% endfor %}
+</dl>
+{% if p.numbers or p.samples or p.snr %}
+<div class="facts">{{ facts("Numbers", p.numbers) }}{{ facts("Samples", p.samples) }}{{ facts("Signal to noise", p.snr) }}</div>
+{% endif %}
+{% for heading, found in p.figures.items() %}
+<h3 class="part">{{ heading }}</h3>
+{% for f in found %}{{ figure(f, root) }}{% endfor %}
+{% endfor %}
+{% if p.files %}
+<details><summary>Calibration files ({{ p.files | length }})</summary><ul>{% for name, path in p.files if path %}<li><a href="{{ root }}{{ path }}" download>{{ name }}</a></li>{% endfor %}</ul></details>
+{% endif %}
+<p><a href="#top">Go to top</a></p>
+</section>
+{% endfor %}
+{% endblock %}

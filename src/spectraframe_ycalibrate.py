@@ -2,6 +2,7 @@ import pandas as pd
 import os.path
 from pathlib import Path
 from calibration_plots import LASER_COMPARISON, plot_intensity_calibration
+from figure_files import FigureFiles
 from plot_style import panel_figsize, COLORS
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
@@ -32,6 +33,7 @@ calcite_tag = None
 
 
 logger = init_logging(Path(product["nb"]).parent , f"spectracaly_{key}.log", roots=[config_root])
+figures = FigureFiles(product.get("figures"), key=key)
 
 _config = load_config(os.path.join(config_root, config_templates))
 warnings.filterwarnings('ignore')
@@ -66,7 +68,7 @@ def reference_band(tag):
     return {pst_tag: LASER_COMPARISON["pst_tag"]["band"], apap_tag: LASER_COMPARISON["apap_tag"]["band"]}[tag]
 
 
-def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
+def plot_standards(op_data, xcalmodel, ycalmodels, used, title, laser_wl, optical_path):
     """Correction curves and corrected samples of all standards of one optical path."""
     fig, axes = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.4), layout="constrained")
     fig.suptitle(title)
@@ -96,6 +98,8 @@ def plot_standards(op_data, xcalmodel, ycalmodels, used, title):
         ax.legend()
     for ax in axes:
         ax.set_xlabel("Raman shift / cm⁻¹")
+    figures.save(fig, "intensity_standards", "Comparison of the intensity standards",
+                 laser_wl=laser_wl, optical_path=optical_path)
     plt.show()
 
 
@@ -120,7 +124,8 @@ def report_standards(op_data, laser_wl, optical_path, xcalmodel, ycalmodels, pre
         toc_heading(f"Used by the next steps: {used}" + (" (preferred in the configuration)" if used == preferred else
                     " (first by name, no preference in the configuration)"), "p")
         display(table.round(3))
-        plot_standards(op_data, xcalmodel, ycalmodels, used, f"[{key}] {laser_wl}nm {optical_path}")
+        plot_standards(op_data, xcalmodel, ycalmodels, used, f"[{key}] {laser_wl}nm {optical_path}",
+                       laser_wl, optical_path)
     return table
 
 
@@ -190,6 +195,8 @@ def main(df, calmodel_path, config):
                 plot_intensity_calibration(
                     ycal, title, op_data, load_calibration_model(laser_wl, optical_path, calmodel_path),
                     {"pst_tag": pst_tag, "apap_tag": apap_tag, "calcite_tag": calcite_tag}, config, key)
+                figures.save(plt.gcf(), "intensity", "Relative intensity calibration",
+                             laser_wl=laser_wl, optical_path=optical_path, certificate=cert)
                 plt.show()
             except Exception as err:  # e.g. a wrong figure_sample, the model is saved already
                 logger.exception(err)

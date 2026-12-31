@@ -164,10 +164,11 @@ def test_the_reference_bands_follow_the_tags_of_the_configuration():
 def _laser_section(mode, laser_spectra):
     text, figures, tables, log = [], [], [], []
     _part_of_the_stage(
-        "laser_samples =", 'labels = ["original"', mode=mode, laser_spectra=laser_spectra,
+        "laser_samples =", 'toc_heading(f"Comparison of spectra before', mode=mode, laser_spectra=laser_spectra,
         pst_tag="PS", validation_tag="PARA", calcite_tag="CALCITE", LASER_COMPARISON=LASER_COMPARISON,
         toc_heading=lambda title, h="h3": text.append(title), display=tables.append,
-        plt=SimpleNamespace(show=lambda: None), logger=SimpleNamespace(warning=log.append, exception=log.append),
+        plt=SimpleNamespace(show=lambda: None, gcf=lambda: None),
+        figures=SimpleNamespace(save=lambda *args, **columns: None), logger=SimpleNamespace(warning=log.append, exception=log.append),
         plot_laser_comparison=lambda spectra, role, tag: figures.append((role, tag)),
         laser_band_areas=lambda spectra, role: pd.DataFrame({"after": [1.0]}))
     return text, figures, tables, log

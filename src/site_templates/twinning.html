@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "macros.html" import state %}
+{% block name %}Pairs{% endblock %}
+{% block content %}
+<h1>Twinned pairs of instruments</h1>
+<p>The correction factor (CF) brings the intensities of the twinned instrument to those of the reference. Q_HI compares the band areas afterwards: 1 is ideal. PASS means a mean Q_HI above 0.9. The numbers are for x and y calibrated spectra, as CWA 18134 requires; the column "only x" is for comparison. Select a pair for its figures.</p>
+<p>{% for name, path in files %}<a href="{{ path }}">{{ name }}</a>{{ "" if loop.last else "; " }}{% endfor %}</p>
+<form id="filter">
+<label>Laser <select name="laser"><option value="">all</option>{% for x in lasers %}<option value="{{ x }}">{{ x }} nm</option>{% endfor %}</select></label>
+<label>Result <select name="state"><option value="">all</option>{% for x in states %}<option>{{ x }}</option>{% endfor %}</select></label>
+<label>Search <input name="text" type="search" placeholder="participant, reason, note"></label>
+<output></output>
+</form>
+<div class="scroll">
+<table class="sortable">
+<thead><tr><th>Twinned</th><th>Reference</th><th>Laser / nm</th><th>Result</th><th>Mean Q_HI</th><th>Lowest Q_HI</th><th>Mean Q_HI, only x</th><th>CF</th><th>R², twinned</th><th>Laser powers</th><th>Reason or notes</th></tr></thead>
+<tbody>
+{% for r in rows %}
+{% set name = r.twinned_key ~ " " ~ (r.optical_path_twin | clean) %}
+<tr{% if loop.changed(r.twinned_key) %} id="{{ r.twinned_key }}"{% endif %} data-laser="{{ r.laser_wl | clean }}" data-state="{{ r.verdict | clean }}">
+<td data-sort="{{ loop.index }}">{% if r.page %}<a href="{{ r.page }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td>
+<td>{{ r.reference_key | clean }} {{ r.optical_path_ref | clean }}</td><td>{{ r.laser_wl | clean }}</td><td>{{ state(r.verdict) }}</td>
+<td>{{ r.Q_HI_mean | clean }}</td><td>{{ r.Q_HI_min | clean }}</td><td>{{ r.Q_HI_x | clean }}</td><td>{{ r.CF | clean }}</td><td>{{ r.r2_twin | clean }}</td><td>{{ r.n_powers_fit | clean }}</td>
+<td class="wide">{{ r.reason | clean }} {{ r.notes | clean }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

@@ -655,6 +655,8 @@ def plot_spectra_heatmaps(y_original, y_calibrated, wavelength, ids, tag):
         wavelength (np.ndarray): 1D array of wavelength values.
         ids (list or np.ndarray): List of identifiers for each spectrum.
         tag (str): Title tag for the figure.
+
+    Returns the figure.
     """
     n_spectra = y_original.shape[0]
     vmin = min(y_original.min(), y_calibrated.min())
@@ -721,8 +723,7 @@ def plot_spectra_heatmaps(y_original, y_calibrated, wavelength, ids, tag):
     # The use of 'constrained_layout=True' in plt.subplots() makes the need for
     # manual adjustments like fig.tight_layout() or plt.subplots_adjust() unnecessary
     # and ensures no overlap.
-
-    plt.show()
+    return fig
 
 
 def load_calmodel_file(path):

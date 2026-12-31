@@ -31,6 +31,7 @@ tasks:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracal.{{report_format}}"
       calmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/calmodels"
       matched_peaks: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/matched_peaks.csv"
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_xcal"
     upstream: "spectraframe_*"
     params:
       config_templates: "{{config_templates}}"
@@ -54,6 +55,7 @@ tasks:
     product:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracaly.{{report_format}}"
       ycalmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/ycalmodels"
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_ycal"
     upstream: ["spectraframe_*", "spectracal_*"]
     params:
       config_templates: "{{config_templates}}"
@@ -101,3 +103,18 @@ tasks:
       exclude_input: True
     grid:
       mode: ["xy", "x"]
+
+
+  # The results as one self-contained folder of static pages, like results_site in pipeline.yaml.
+  # Copies products of twinning_*, calculates and draws nothing.
+  - source: twinning_site.py
+    name: "site_twinning"  # not twinning_*, it would be its own upstream
+    upstream: ["twinning_*"]
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/twinning_site.html"
+      site: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/site"
+    params:
+      title: "VAMAS TWA 42 Project 6: twinning of Raman instruments (CWA 18134)"
+      context: "Match mode {{match_mode}}, interpolator {{interpolator}}, Ne peak fitting {{fit_ne_peaks}}"
+    nbconvert_export_kwargs:
+      exclude_input: True

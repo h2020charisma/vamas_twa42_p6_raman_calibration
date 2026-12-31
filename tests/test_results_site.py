@@ -1,0 +1,224 @@
+"""Figures saved by the tasks and the static site made from them; small made-up products, no data."""
+import sys
+from fnmatch import fnmatch
+from pathlib import Path
+
+import matplotlib
+import pandas as pd
+import pytest
+import yaml
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+
+import site_builder  # noqa: E402
+from figure_files import FigureFiles, read_index  # noqa: E402
+
+CDN = '<html><head><script src="https://cdnjs.cloudflare.com/x/require.min.js"></script></head><body>report</body></html>'
+USED, OTHER = "NIST785_SRM2241", "NIR785_EL0-9002A"
+
+
+@pytest.fixture
+def fig():
+    figure = plt.figure(figsize=(1, 1))
+    yield figure
+    plt.close(figure)
+
+
+def test_figures_are_listed_in_the_index(tmp_path, fig):
+    files = FigureFiles(tmp_path / "f", key="P6_0701")
+    name = files.save(fig, "intensity", "Title", laser_wl=785, optical_path="OP3", certificate=USED)
+    assert name == "P6_0701_785_OP3_intensity_NIST785_SRM2241.png"
+    assert (tmp_path / "f" / name).is_file()
+    assert read_index(tmp_path / "f").iloc[0][["kind", "optical_path", "title"]].tolist() == ["intensity", "OP3", "Title"]
+
+
+def test_figures_of_the_last_run_are_replaced_and_other_files_kept(tmp_path, fig):
+    FigureFiles(tmp_path).save(fig, "neon")
+    (tmp_path / "mine.png").write_text("x")
+    FigureFiles(tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["figures.csv", "mine.png"]
+
+
+def test_two_figures_never_share_a_file(tmp_path, fig):
+    files = FigureFiles(tmp_path)
+    assert files.save(fig, "neon") and files.save(fig, "neon") is None
+    assert len(read_index(tmp_path)) == 1
+
+
+def test_without_the_product_nothing_is_saved(fig):
+    assert FigureFiles(None).save(fig, "neon") is None
+
+
+@pytest.fixture
+def upstream(tmp_path, fig):
+    """Products of a run: P6_0701 is calibrated, P6_0402 is not."""
+    run = tmp_path / "run"
+
+    def file(name, text="x"):
+        path = run / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return str(path)
+
+    def figures(name, *saved, **defaults):
+        files = FigureFiles(run / name, **defaults)
+        for kind, columns in saved:
+            files.save(fig, kind, f"Title {kind}", **columns)
+        return str(run / name)
+
+    op = dict(laser_wl=785, optical_path="OP3")
+    key = "P6_0701"
+    file("cal/calmodel_785_OP3.json"), file("cal/calmodel_785_OP3.pkl")
+    file("ycal/intensity_standards.csv", "laser_wl,optical_path,used,certificate\n"
+         f"785,OP3,False,{OTHER}\n785,OP3,True,{USED}\n")
+    ids = {"Participant": ["P6_0701", "P6_0402"], "Provider": ["Lab A", "Lab B"], "Laser, nm": [785.0, None],
+           "Optical path": ["OP3", "OP1"]}
+    status = {**ids, "Instrument": ["X", None], "Overall": ["Good", "Not used"], "Wavenumber": ["good", None],
+              "Intensity": ["good", None], "Resolution": [None, None], "Twinning": ["Data complete", None],
+              "Problems": [None, "a < b"],
+              **{name: [None, None] for name in ("What is good", "Needed for calibration (CWA 18133)",
+                                                 "Needed for twinning (CWA 18134)")}}
+    with pd.ExcelWriter(run / "status.xlsx") as writer:
+        for sheet, table in {
+                "Status": status, "Samples": {**ids, "Neon": ["yes", "-"]}, "Signal to noise": {**ids, "Neon": [12600.0, None]},
+                "Numbers": {**ids, "Mean peak error before, cm-1": [1.5, None], "Mean peak error after, cm-1": [0.5, None],
+                            "Spectral resolution, cm-1": [2.0, None]},
+                "Notes": {"Participant": [key], "Notes": ["a note"]}}.items():
+            pd.DataFrame(table).to_excel(writer, sheet_name=sheet, index=False)
+    return {
+        "spectraframe_*": {f"spectraframe_{k}": {"nb": file(f"{k}/load-1.html", CDN)} for k in (key, "P6_0402")},
+        "spectracal_*": {f"spectracal_{key}": {"nb": file("cal.html", CDN), "calmodels": str(run / "cal"),
+                                               "figures": figures("f1", ("neon", op), ("silicon", op), key=key)}},
+        "spectracaly_*": {f"spectracaly_{key}": {"nb": file("y.html", CDN), "ycalmodels": str(run / "ycal"), "figures": figures(
+            "f2", ("intensity", {**op, "certificate": OTHER}), ("intensity", {**op, "certificate": USED}), key=key)}},
+        "spectrares_*": {f"spectrares_{key}": {"nb": file("r.html", CDN), "figures": figures("f3", key=key)}},
+        "spectranexus_*": {f"spectranexus_{key}": {"nb": file("n.html", CDN), "nexus": str(run / "none")}},
+        "calibration_verify_*": {f"calibration_verify_{m}": {"nb": file(f"v{m}.html", CDN), "figures": figures(
+            f"v{m}", ("samples", {**op, "key": key}), ("similarity", {"sample": "PST"}), mode=m)} for m in ("x", "xy")},
+        "calibration_analysis": {"nb": file("a.html"), "matched_peaks": file("m.csv"), "figures": figures("f4")},
+        "resolution_compare": {"nb": file("rc.html"), "summary": file("s.csv"), "envelope": file("e.csv"),
+                               "figures": figures("f5", ("resolution_curves", {"laser_wl": 785}))},
+        "participants_status": {"nb": file("st.html"), "data": str(run / "status.xlsx")},
+        "slides": {"nb": file("sl.html"), "deck": file("deck/slides_deck.html", '<img src="figures/a.png?v=1">'),
+                   "poster": file("deck/poster.html"), "stats": file("stats.csv"), "x": file("deck/figures/a.png")},
+    }
+
+
+def test_site_is_complete_and_self_contained(tmp_path, upstream):
+    result = site_builder.build(upstream, tmp_path / "site", "Study", "context")
+    assert result["warnings"] == []
+    site = tmp_path / "site"
+    assert not list(site.rglob("*.pkl"))
+    assert "cdnjs" not in "".join(p.read_text(encoding="utf-8") for p in site.rglob("*.html"))
+    page = (site / "instruments" / "P6_0701.html").read_text(encoding="utf-8")
+    assert page.index(f"{USED}: used") < page.index(f"{OTHER}: measured, not used")
+    assert "12600" in page and "samples_xy.png" in page and "samples_x.png" not in page
+    assert page.index(">Wavenumber calibration</h3>") < page.index(">Relative intensity calibration</h3>")
+    assert page.count("Go to top") == page.count("<section")
+    assert "a &lt; b" in (site / "instruments" / "P6_0402.html").read_text(encoding="utf-8")
+    index = (site / "index.html").read_text(encoding="utf-8")
+    assert index.index("P6_0402.html") < index.index("P6_0701.html")
+    moved = site.rename(tmp_path / "elsewhere")
+    assert site_builder.check_links(moved) == []
+
+
+def test_site_replaces_itself_but_no_other_folder(tmp_path, upstream):
+    site_builder.build(upstream, tmp_path / "site", "Study", "")
+    (tmp_path / "site" / "old.html").write_text("old")
+    site_builder.build(upstream, tmp_path / "site", "Study", "")
+    assert not (tmp_path / "site" / "old.html").exists()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "mine.txt").write_text("x")
+    with pytest.raises(ValueError, match="not from this task"):
+        site_builder.build(upstream, other, "Study", "")
+    assert (other / "mine.txt").is_file()
+
+
+def test_broken_and_external_links_are_reported(tmp_path):
+    (tmp_path / "a.html").write_text('<a href="no.html">x</a> <img class="i" src="https://x.org/a.png"> '
+                                     '<a href="https://x.org">fine</a> <a href="../out.html">x</a>')
+    (tmp_path.parent / "out.html").write_text("outside")
+    assert len(site_builder.check_links(tmp_path)) == 3
+
+
+def test_every_task_with_figures_is_upstream_of_the_site():
+    tasks = yaml.safe_load((SRC / "pipeline.yaml").read_text(encoding="utf-8"))["tasks"]
+    site = next(t for t in tasks if t["source"] == "results_site.py")
+    names = {t["name"].replace("[[key]]", "*").replace("[[mode]]", "*") for t in tasks if "figures" in t["product"]}
+    assert len(names) == 6 and names <= set(site["upstream"])
+
+
+@pytest.mark.parametrize("units, panels", [("nm", 2), ("cm-1", 1)])
+def test_error_of_each_reference_peak_is_one_table(units, panels):
+    from matched_peaks_analysis import plot_peak_stability_across_providers
+    rows = [("P6_01001", "OP1", 785, 900.0, 0.1), ("P6_0701", "OP3", 785, 900.0, -0.001), ("P6_0701", "OP1", 532, 600.0, 0.2)]
+    df = pd.DataFrame([dict(key=k, optical_path=op, laser_wl=wl, reference=ref, spe=ref + error, inlier_mask=True,
+                            before_after="2.x") for k, op, wl, ref, error in rows])
+    figure, summary = plot_peak_stability_across_providers(df, units=units)
+    axes = [ax for ax in figure.axes if ax.get_xlabel().startswith("Reference")]
+    assert len(axes) == panels and len(summary) == 3
+    names = [label.get_text() for label in axes[-1].get_yticklabels()]
+    assert names[-2:] == ["P6_0701 OP3, 785 nm", "P6_01001 OP1, 785 nm"]
+    assert "−0.0" not in [text.get_text() for text in axes[-1].texts] and "−0.00" not in [t.get_text() for t in axes[-1].texts]
+    plt.close(figure)
+
+
+@pytest.fixture
+def twinning(tmp_path):
+    """Products of the twinning: OP3 is twinned, OP4 only without the y calibration, P6_0402 not at all."""
+    products = {}
+    for mode in ("xy", "x"):
+        folder = tmp_path / "t" / mode
+        (folder / "plots").mkdir(parents=True)
+        pair = dict(reference_key="P6_0702", laser_wl=785, optical_path_ref="OP1")
+        values = dict(Q_HI_mean=0.95, Q_HI_min=0.9, n_powers_fit=5, slope_ref=1.0, slope_twin=2.0, r2_ref=1.0, r2_twin=0.99,
+                      rrb_cm1=638, ycal_ref=USED, ycal_twin=USED, notes="a note", verdict="PASS")
+        rows = [{**pair, "twinned_key": "P6_0701", "optical_path_twin": op, **values, "CF": cf, "reason": None}
+                for op, cf in (("OP3", 0.5), ("OP4", 0.5 if mode == "x" else None))]
+        rows.append({**dict.fromkeys(rows[0]), "twinned_key": "P6_0402", "laser_wl": 660, "verdict": "skipped", "reason": "no data"})
+        ids = {k: rows[0][k] for k in site_builder.PAIR}
+        with pd.ExcelWriter(folder / "r.xlsx") as writer:
+            pd.DataFrame(rows).to_excel(writer, sheet_name="summary", index=False)
+            pd.DataFrame([{**ids, "Q_HI": 0.95}]).to_excel(writer, sheet_name="qhi_by_power", index=False)
+            pd.DataFrame([{**ids, "sample": "PST"}]).to_excel(writer, sheet_name="harmonized_samples", index=False)
+        for op in ("OP3", "OP4"):
+            for kind in ("baseline", "spectra", "evaluation", "PST"):
+                (folder / "plots" / f"P6_0702__P6_0701_wl785_OP1_{op}_{kind}.png").write_text("x")
+        (folder / "r.csv").write_text("x")
+        (folder / "r.html").write_text(CDN)
+        products[f"twinning_{mode}"] = {"nb": folder / "r.html", "results": folder / "r.csv", "results_xlsx": folder / "r.xlsx",
+                                        "plots": folder / "plots"}
+    return {"twinning_*": products}
+
+
+def test_twinning_site_and_its_link(tmp_path, twinning, upstream):
+    result = site_builder.build_twinning(twinning, tmp_path / "ts", "Twinning", "")
+    assert result["warnings"] == []
+    pairs = tmp_path / "ts" / "pairs"
+    page = (pairs / "P6_0702__P6_0701_wl785_OP1_OP3.html").read_text(encoding="utf-8")
+    assert page.count("_PST.png") == 4 and page.index('id="xy"') < page.index('id="x"')
+    # figures of an older run are not shown for a pair that is not twinned now
+    page = (pairs / "P6_0702__P6_0701_wl785_OP1_OP4.html").read_text(encoding="utf-8")
+    assert "figures/xy/" not in page and "figures/x/" in page
+    assert len(list(pairs.iterdir())) == 2
+    index = (tmp_path / "ts" / "index.html").read_text(encoding="utf-8")
+    assert "no data" in index and index.count('id="P6_0701"') == 1
+
+    assert site_builder.build(upstream, tmp_path / "site", "Study", "", tmp_path / "ts")["warnings"] == []
+    assert 'href="twinning/index.html#P6_0701"' in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    site_builder.build(upstream, tmp_path / "site", "Study", "", tmp_path / "missing")
+    assert "twinning/index.html" not in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+
+
+def test_no_task_is_its_own_upstream():
+    for name in ("pipeline.yaml", "pipeline.twinning.yaml"):
+        tasks = yaml.safe_load((SRC / name).read_text(encoding="utf-8"))["tasks"]
+        for task in tasks:
+            upstream = task.get("upstream") or []
+            patterns = [upstream] if isinstance(upstream, str) else upstream
+            assert not any(fnmatch(task.get("name", ""), pattern) for pattern in patterns), task["name"]

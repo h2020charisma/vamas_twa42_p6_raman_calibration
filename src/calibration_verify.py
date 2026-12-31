@@ -6,6 +6,7 @@ from ramanchada2.protocols.calibration.xcalibration import match_peaks4analysis
 import ramanchada2.misc.constants as rc2const
 from calibration_plots import (LASER_COMPARISON, label_sample_panels, laser_band_areas, plot_before_after_calibration,
                                plot_intensity_calibration, plot_laser_comparison, plot_neon_calibration)
+from figure_files import FigureFiles
 from plot_style import panel_figsize, COLORS, SEQUENTIAL_CMAP
 from utils import (get_verify_find_kw, get_verify_prominence_coeff, get_max_match_distance, get_boundaries, silicon_tags, find_peaks, plot_si_peak, load_config, unicode_unit,
                    get_config_findkw, get_config_prominence_coeff, get_config_si_profile, get_si_window, plot_biclustering, plot_spectra_heatmaps)
@@ -42,6 +43,7 @@ resample_bins = 3 * 1024
 # -
 
 logger = init_logging(Path(product["nb"]).parent , f"calibration_verify_{mode}.log", roots=[config_root])
+figures = FigureFiles(product.get("figures"), mode=mode)
 _config = load_config(os.path.join(config_root, config_templates), si_tag)
 silicon = silicon_tags(_config)
 warnings.filterwarnings('ignore')
@@ -113,6 +115,7 @@ if mode == "xy":
                 "(b) correction factor; (c) a sample before and after the correction.", "p")
 
 original = {}
+xcalibrated = {}  # only for xy: before the intensity correction
 calibrated = {}
 
 laser_spectra = {}  # sample: list of (laser, spectrum before, spectrum after the intensity correction)
@@ -252,6 +255,10 @@ for key in upstream["spectracal_*"].keys():
                     original[tag] = {"y": [], "id": [], "x": spe_resampled.x}
                 original[tag]["y"].append(spe_resampled.y)
                 original[tag]["id"].append(_id)
+                if ycalmodels is not None:
+                    _stage = xcalibrated.setdefault(tag, {"y": [], "id": []})
+                    _stage["y"].append(spe_xcal_resampled.normalize(strategy=strategy).y)
+                    _stage["id"].append(_id)
                 if tag not in calibrated:
                     calibrated[tag] = {"y": [], "id": []}
                 calibrated[tag]["y"].append(spe_cal_resampled.y)
@@ -259,6 +266,8 @@ for key in upstream["spectracal_*"].keys():
             except Exception:
                 traceback.print_exc()
         label_sample_panels(fig, plotted, f"{mode}-calibrated")
+        figures.save(fig, "samples", f"Samples before and after the {mode} calibration",
+                     key=entry, laser_wl=laser_wl, optical_path=optical_path)
 
 # assignment/monotonic matchers name the column "distance" (singular)
 if matched_peaks is not None and "distances" not in matched_peaks.columns and "distance" in matched_peaks.columns:
@@ -318,6 +327,7 @@ for role, tag in laser_samples.items():
         continue
     try:
         plot_laser_comparison(spectra, role, tag)
+        figures.save(plt.gcf(), "lasers", "Do the lasers agree after the intensity correction?", sample=tag)
         plt.show()
         toc_heading(f"Band areas relative to {LASER_COMPARISON[role]['reference'][0]}, median per laser. "
                     "Only optical paths that cover the band are used.", "p")
@@ -325,20 +335,18 @@ for role, tag in laser_samples.items():
     except Exception as err:  # the comparison of the spectra goes on
         logger.exception(err)
 
-labels = ["original", f"{mode}-calibrated"]
-
 toc_heading(f"Comparison of spectra before and after {mode}-calibration","h2")
 
 toc_heading("Cosine similarity histograms of spectra","h3")
 
 toc_heading("Distributions of pairwise cosine similarity values computed between spectra within each group (e.g., before and after calibration).","p")
-toc_heading("The top histogram shows similarity among original spectra, and the bottom histogram shows similarity among calibrated spectra.","p")
+toc_heading("From top to bottom: original spectra" + (", x-calibrated spectra, spectra with both corrections." if mode == "xy" else ", x-calibrated spectra."), "p")
 toc_heading("Higher similarity (values closer to 1) indicates better spectral alignment and reproducibility.","p")
 toc_heading("Reported summary values (min, median, max) quantify the overall calibration improvement.","p")
 
 toc_heading("Cosine similarity biclustering heatmaps","h3")
 
-toc_heading("Biclustered heatmaps of pairwise cosine similarity matrices for (left) uncalibrated and (right) calibrated spectra.","p")
+toc_heading("Biclustered heatmaps of pairwise cosine similarity matrices, one row for each stage of the calibration.","p")
 toc_heading("Rows and columns represent individual spectra identifiers.","p")
 toc_heading("Clusters along the diagonal highlight groups of spectra that remain internally consistent after calibration.","p")
 toc_heading("Improved block-like clustering patterns indicate enhanced reproducibility and inter-sample spectral alignment.","p")
@@ -358,22 +366,17 @@ for tag in original:
     if len(y_original) != len(y_calibrated):
         logger.warning(f"Warning: {tag} - different number of spectra (original={len(y_original)}, calibrated={len(y_calibrated)})")
 
-    ids = [id_original, id_calibrated]
+    stages = [("original", y_original, id_original), (f"{mode}-calibrated", y_calibrated, id_calibrated)]
+    if tag in xcalibrated:
+        stages.insert(1, ("x-calibrated", np.nan_to_num(np.array(xcalibrated[tag]["y"]), nan=0), xcalibrated[tag]["id"]))
 
     if len(id_calibrated) > 1:
-        # make a 3x2 grid; bottom row spans both columns
-        fig = plt.figure(figsize=(10.8, 8.6), layout="constrained")
-        gs = fig.add_gridspec(2, 2, height_ratios=[1, 1])
-        ax_hist1 = fig.add_subplot(gs[0, 0])
-        ax_biclust1 = fig.add_subplot(gs[0, 1])
-        ax_hist2 = fig.add_subplot(gs[1, 0])
-        ax_biclust2 = fig.add_subplot(gs[1, 1])
+        # one row for each stage: histogram and heatmap
+        fig, stage_axes = plt.subplots(len(stages), 2, figsize=(10.8, 4.3 * len(stages)), layout="constrained")
 
         fig.suptitle(tag)
 
-        for index, (y, ax_hist, ax_biclust) in enumerate(
-            [(y_original, ax_hist1, ax_biclust1), (y_calibrated, ax_hist2, ax_biclust2)]
-        ):
+        for (label, y, ids), (ax_hist, ax_biclust) in zip(stages, stage_axes):
             try:
                 cos_sim_matrix = cosine_similarity(y)
                 upper_tri_indices = np.triu_indices_from(cos_sim_matrix, k=1)
@@ -386,19 +389,19 @@ for tag in original:
                 ax_hist.set_ylabel("Frequency")
 
                 ax_hist.set_title(
-                    f"{labels[index]} — Cosine similarity [min={np.min(cos_sim_values):.2f} | "
+                    f"{label} — Cosine similarity [min={np.min(cos_sim_values):.2f} | "
                     f"median={np.median(cos_sim_values):.2f} | max={np.max(cos_sim_values):.2f}]"
                 )
 
                 try:
-                    plot_biclustering(cos_sim_matrix, ids[index],
-                                    title=labels[index], ax=ax_biclust)
+                    plot_biclustering(cos_sim_matrix, ids, title=label, ax=ax_biclust)
                 except Exception as e:
-                    logger.error(f"Biclustering plot failed for {tag} ({labels[index]}): {e}")
+                    logger.error(f"Biclustering plot failed for {tag} ({label}): {e}")
 
             except Exception as e:
-                logger.error(f"Error computing cosine similarity for tag {tag} ({labels[index]}): {e}")
+                logger.error(f"Error computing cosine similarity for tag {tag} ({label}): {e}")
                 traceback.print_exc()
+        figures.save(fig, "similarity", f"Similarity of the spectra before and after the {mode} calibration", sample=tag)
 
     toc_heading("Spectra overlay plot", "h3")
         # --- spectra overlay plot ---
@@ -407,7 +410,9 @@ for tag in original:
     toc_heading("Each subplot shows the raw (solid blue) and calibrated (dashed orange) Raman spectra corresponding to different optical paths or laser wavelengths.","p")
     toc_heading("Axes: Raman shift (cm⁻¹) on the x-axis; intensity (a.u.) on the y-axis.","p")
 
-    plot_spectra_heatmaps(y_original, y_calibrated, wavelength, id_original, tag)
+    figures.save(plot_spectra_heatmaps(y_original, y_calibrated, wavelength, id_original, tag), "heatmap",
+                 f"All spectra before and after the {mode} calibration", sample=tag)
+    plt.show()
     toc_heading(f"Original vs {mode}-calibrated plots", "h3")
     try:
         # y_original and y_calibrated are [n_spectra × n_wavelengths]
@@ -439,6 +444,7 @@ for tag in original:
         else:
             fig_spec.legend()
         fig_spec.suptitle(f"{tag}")
+        figures.save(fig_spec, "spectra", f"Each spectrum before and after the {mode} calibration", sample=tag)
 
         plt.show()
 

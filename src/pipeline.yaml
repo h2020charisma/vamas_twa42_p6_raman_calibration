@@ -41,6 +41,7 @@ tasks:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracal.{{report_format}}"
       calmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/calmodels"
       matched_peaks: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/matched_peaks.csv"
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_xcal"
     upstream: "spectraframe_*"      
     params:
       config_templates: "{{config_templates}}"
@@ -67,6 +68,7 @@ tasks:
       peaks: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/resolution_peaks.csv"
       curves: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/resolution_curves.csv"
       summary: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/resolution_summary.csv"
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_resolution"
     upstream: ["spectraframe_*", "spectracal_*"]
     params:
       config_templates: "{{config_templates}}"
@@ -97,6 +99,7 @@ tasks:
     product: 
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracaly.{{report_format}}"
       ycalmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/ycalmodels"      
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_ycal"
     upstream: ["spectraframe_*","spectracal_*"]
     params:
       config_templates: "{{config_templates}}"
@@ -114,6 +117,7 @@ tasks:
     product: 
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/calibration_verify_[[mode]].{{report_format}}"
       matched_peaks: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/matched_peaks_samples.csv"      
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/figures_verify_[[mode]]"
     params:
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"
@@ -167,6 +171,7 @@ tasks:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/calibration_analysis_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}.html"
       matched_peaks: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/matched_peaks_Ne.csv"
       analysis: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/analysis_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}_Ne.png"
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/figures_analysis"
     params:
       exclude: ""
       context: "Match mode {{match_mode}} Interpolators {{interpolator}} Fit Ne peaks {{fit_ne_peaks}}"
@@ -184,6 +189,7 @@ tasks:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/resolution_compare.{{report_format}}"
       summary: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/resolution_summary_all.csv"
       envelope: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/resolution_envelope.csv"
+      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/figures_resolution"
     params:
       neon_tag: "{{ne_tag}}"
       context: "Match mode {{match_mode}} Interpolators {{interpolator}} Fit Ne peaks {{fit_ne_peaks}}"
@@ -257,6 +263,24 @@ tasks:
       poster_affiliations: "1 Ideaconsult Ltd., Sofia, Bulgaria &middot; 2 Instituto de Catalisis y Petroleoquimica (ICP), CSIC, Madrid, Spain &middot; 3 Department of Chemistry, Gakushuin University, Tokyo &middot; 4 Instituto Nacional de Metrologia, Qualidade e Tecnologia (Inmetro), Rio de Janeiro, Brazil &middot; 5 National Institute of Advanced Industrial Science and Technology (AIST), Tsukuba, Ibaraki, Japan &middot; 6 National Institute of Standards and Technology (NIST), Gaithersburg, MD, USA &middot; 7 ELODIZ Ltd, UK"
     nbconvert_export_kwargs:
         # optionally hide the code from the report
+        exclude_input: True
+
+
+  # All results as one self-contained folder of static pages, for a web server or a zip.
+  # Copies and links products of the other tasks, calculates and draws nothing.
+  - source: results_site.py
+    name: "results_site"
+    upstream: ["spectraframe_*", "spectracal_*", "spectrares_*", "spectracaly_*", "spectranexus_*",
+               "calibration_verify_*", "calibration_analysis", "resolution_compare", "participants_status", "slides"]
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/results_site.html"
+      site: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/site"
+    params:
+      title: "VAMAS TWA 42 Project 6: Raman calibration results"
+      # made by pipeline.twinning.yaml; included and linked if it is there
+      twinning_site: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/site"
+      context: "Match mode {{match_mode}}, interpolator {{interpolator}}, Ne peak fitting {{fit_ne_peaks}}"
+    nbconvert_export_kwargs:
         exclude_input: True
 
 

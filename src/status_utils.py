@@ -29,8 +29,6 @@ REFERENCES = {
 }
 # sample tags of the template; other tags of env.yaml are renamed to these, see standard_tags
 SAMPLES = ["Neon", "S0B", "S0N", "CAL", "PST", "APAP", "TiPS_PS", "TiPS_Ti"]
-NAMES = {"Neon": "Neon", "S0B": "silicon", "S0N": "silicon S0N", "CAL": "calcite", "PST": "polystyrene",
-         "APAP": "paracetamol", "TiPS_PS": "TiPS polystyrene", "TiPS_Ti": "TiPS TiO2"}
 GOOD, REMARKS, NOT_CALIBRATED = "Good", "Usable, with remarks", "Not calibrated"
 SUPPORTING = "Calibration spectra only"
 NOT_USED = "Not used"
@@ -218,25 +216,21 @@ def _unknown(value):
     return pd.isna(value) or str(value).strip() in ("", "?", "nan")
 
 
-def _names(samples):
-    return ", ".join(NAMES[s] for s in samples)
-
-
-def _lost_files(raw, samples, all_lost):
+def _lost_files(raw, samples, all_lost, names):
     """What to ask for if files named in the template are not in the data folder."""
     found = []
     for s in samples:
-        names = {os.path.basename(str(f)) for f in of_sample(raw, s)["file_name"]}
-        lost = sorted((names & all_lost) - {"?"})
-        if "?" in names & all_lost:
+        files = {os.path.basename(str(f)) for f in of_sample(raw, s)["file_name"]}
+        lost = sorted((files & all_lost) - {"?"})
+        if "?" in files & all_lost:
             unnamed = of_sample(raw, s)["file_name"].map(lambda f: os.path.basename(str(f)) == "?")
-            found.append(f"file names of {unnamed.sum()} {NAMES[s]} spectra")
+            found.append(f"file names of {unnamed.sum()} {names[s]} spectra")
         if lost:
-            found.append(f"{NAMES[s]} files: {', '.join(lost)}" if len(lost) <= 3 else f"{len(lost)} {NAMES[s]} files, see the list")
+            found.append(f"{names[s]} files: {', '.join(lost)}" if len(lost) <= 3 else f"{len(lost)} {names[s]} files, see the list")
     return found
 
 
-def twinning_needs(measured, subtracted, x_state, y_state, certificates, relative_power=False):
+def twinning_needs(measured, subtracted, x_state, y_state, certificates, relative_power=False, tag="TiPS_Ti"):
     """State and missing data for twinning, CWA 18134: TiPS TiO2 at 5 or more known laser powers.
 
     twinning.py uses the spectra as measured if there is no background, and MIN_USABLE_POWERS
@@ -246,6 +240,7 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates, relativ
         measured: rows of the optical path as measured, without the background spectra
         subtracted: rows with subtracted background
         relative_power: % is used if no mW is known ("relative_laser_power" in the configuration)
+        tag: name of the sample in the texts, its tag in env.yaml
     """
     tips, usable = of_sample(measured, "TiPS_Ti"), of_sample(subtracted, "TiPS_Ti")
     needs = []
@@ -258,12 +253,12 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates, relativ
     calibrated = not needs
     rows = tips if len(tips) else usable
     if not len(rows):
-        return NOT_READY, needs + [f"TiPS TiO2 at {MIN_POWERS} or more laser powers, with background"]
+        return NOT_READY, needs + [f"{tag} at {MIN_POWERS} or more laser powers, with background"]
     overexposed = rows["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"])
     if not len(usable):
-        needs.append("background of TiPS TiO2")
+        needs.append(f"background of {tag}")
     if overexposed.all():
-        needs.append("TiPS TiO2 that is not overexposed")
+        needs.append(f"{tag} that is not overexposed")
     percent, power, time = (rows[c].map(parse_numeric_value) if c in rows else pd.Series(np.nan, rows.index)
                             for c in ("laser_power_percent", "laser_power_mW", "integration_time_ms"))
     lit = (percent != 0) & (power != 0)
@@ -271,14 +266,14 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates, relativ
     same_percent = percent.nunique() == 1 and power.max() > 1.5 * power.min()
     level = percent if percent.notna().any() and not same_percent else power  # % is only a name
     if level.nunique() < MIN_POWERS:
-        needs.append(f"TiPS TiO2 at {MIN_POWERS} or more laser powers (now {level.nunique()})")
+        needs.append(f"{tag} at {MIN_POWERS} or more laser powers (now {level.nunique()})")
     column = "laser_power_percent" if level is percent else "laser_power_mW"
     if len(usable) and usable[column].map(parse_numeric_value).nunique() < min(level.nunique(), MIN_POWERS):
-        needs.append("background of TiPS TiO2 for every exposure time and power")
+        needs.append(f"background of {tag} for every exposure time and power")
     for name, bad in (("laser power in %", (percent.isna() & percent.notna().any()) | same_percent), ("laser power in mW", power.isna()),
                       ("exposure time", time.isna())):
         if bad.any():
-            needs.append(f"{name} of " + ("TiPS TiO2" if bad.all() else f"{bad.sum()} of the {len(bad)} TiPS TiO2 spectra"))
+            needs.append(f"{name} of " + (tag if bad.all() else f"{bad.sum()} of the {len(bad)} {tag} spectra"))
     if not needs:
         return READY, needs
     if relative_power and power.isna().all():
@@ -289,7 +284,7 @@ def twinning_needs(measured, subtracted, x_state, y_state, certificates, relativ
 
 def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None, ycalmodels=None,
                         resolution=None, neon=None, units=lambda sample: "cm-1", max_error=1.0,
-                        skipped=None, relative_power=False):
+                        skipped=None, relative_power=False, titles=None):
     """One row of the status table.
 
     needed_calibration and needed_twinning list what to ask the participant for. Only the
@@ -305,7 +300,13 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
         max_error: mean sample peak error in cm-1 that is still good
         skipped: reason of the skip flag, or None
         relative_power: see twinning_needs
+        titles: tags of env.yaml by the standard tag, used in the texts, see sample_titles
     """
+    names = titles or {s: s for s in SAMPLES}
+
+    def listed(samples):
+        return ", ".join(names[s] for s in samples)
+
     all_subtracted = df[df["background"] == "BACKGROUND_SUBTRACTED"]
     rows = df[(df["laser_wl"] == laser_wl) & (df["optical_path"] == optical_path)]
     subtracted = all_subtracted[(all_subtracted["laser_wl"] == laser_wl) & (all_subtracted["optical_path"] == optical_path)]
@@ -331,7 +332,7 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
     numbers.update(error_before=before, error_after=after)
     if model is None:
         x_state = "not calibrated"
-        cause = [NAMES[s] for s in ("Neon", "S0B") if not used[s]]
+        cause = [names[s] for s in ("Neon", "S0B") if not used[s]]
         reason = skipped or (f"no usable {' and '.join(cause)}" if cause else "the calibration failed")
         bad.append(f"no wavenumber calibration: {reason}")
         if np.isfinite(before):
@@ -349,7 +350,7 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
         far = both[both["after"].abs() > 3 * max_error]
         if len(far):
             bad.append("peaks off by more than %g cm-1: " % (3 * max_error) + ", ".join(
-                f"{NAMES[s]} {r:.0f} ({a:+.1f})" for s, r, a in zip(far["sample"], far["reference"], far["after"])))
+                f"{names[s]} {r:.0f} ({a:+.1f})" for s, r, a in zip(far["sample"], far["reference"], far["after"])))
     if neon is not None and len(neon):
         numbers["neon_error_nm"] = float((neon["spe"] - neon["reference"]).abs().median())
 
@@ -404,9 +405,9 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
             bad.append(f"Ne lines up to {width:.2f} nm wide, the CWA limit is 0.8 nm")
         value, centre = resolution["spectral_resolution"], resolution["calcite_center"]
         if pd.notna(value) and abs(centre - CALCITE) >= 3:
-            bad.append(f"spectral resolution not valid, calcite peak at {centre:.0f} instead of 1086 cm-1")
+            bad.append(f"spectral resolution not valid, {names['CAL']} peak at {centre:.0f} instead of 1086 cm-1")
         elif pd.notna(value) and str(resolution["sres_plausible"]) == "False":
-            bad.append("spectral resolution not reliable, the calcite peak is narrower than the Ne lines")
+            bad.append(f"spectral resolution not reliable, the {names['CAL']} peak is narrower than the Ne lines")
         elif pd.notna(value):
             numbers["resolution"] = float(value)
             good.append(f"spectral resolution {value:.1f} cm-1")
@@ -416,12 +417,12 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
     # data
     absent = [s for s in CALIBRATION_SAMPLES if not present[s]]
     if absent:
-        needed.insert(0, _names(absent))
+        needed.insert(0, listed(absent))
     unused = [s for s in CALIBRATION_SAMPLES if present[s] and not used[s]]
     if unused:
-        needed.append("background of " + _names(unused))
+        needed.append("background of " + listed(unused))
     lost = {os.path.basename(str(f)) for f in raw["file_name"] if not os.path.isfile(str(f))}
-    needed += _lost_files(raw, CALIBRATION_SAMPLES, lost)
+    needed += _lost_files(raw, CALIBRATION_SAMPLES, lost, names)
     snr = {}
     for s in SAMPLES:
         spectra = of_sample(subtracted, s)
@@ -433,30 +434,30 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
             # TiPS is measured at several laser powers and is not used in the calibration
             snr[s] = np.nanmax(values) if s in ("Neon", "TiPS_PS", "TiPS_Ti") else values[0]
             if snr[s] < SNR_MIN <= np.nanmax(values):
-                bad.append(f"the first spectrum of {NAMES[s]} is used, but another one has less noise")
+                bad.append(f"the first spectrum of {names[s]} is used, but another one has less noise")
     numbers.update({f"snr_{s}": round(v, 1) for s, v in snr.items()})
     noisy = {s: v for s, v in snr.items() if v < SNR_MIN}
     if noisy:
-        bad.append(f"signal to noise below {SNR_MIN}, the CWA minimum: " + ", ".join(f"{NAMES[s]} ({v:.0f})" for s, v in noisy.items()))
+        bad.append(f"signal to noise below {SNR_MIN}, the CWA minimum: " + ", ".join(f"{names[s]} ({v:.0f})" for s, v in noisy.items()))
         weak = [s for s in noisy if s in CALIBRATION_SAMPLES]
-        needed += [f"{_names(weak)} with a stronger signal (longer exposure)"] if weak else []
+        needed += [f"{listed(weak)} with a stronger signal (longer exposure)"] if weak else []
     elif snr and min(snr.values()) >= SNR_IDEAL:
         good.append(f"signal to noise above {SNR_IDEAL} for all samples")
     elif snr:
         low = min(snr, key=snr.get)
-        good.append(f"signal to noise above {SNR_MIN} for all samples (lowest {snr[low]:.0f}, {NAMES[low]})")
+        good.append(f"signal to noise above {SNR_MIN} for all samples (lowest {snr[low]:.0f}, {names[low]})")
     dark = subtracted["laser_power_mW"].map(parse_numeric_value) == 0  # a background spectrum minus itself
     negative = [s for s in SAMPLES if any(hasattr(v, "y") and np.mean(v.y) < 0 for v in of_sample(
         subtracted[~dark | (subtracted["sample"] == "Neon")], s)["spectrum"])]
     if negative:
-        bad.append("wrong intensities (negative) in some spectra of " + _names(negative))
+        bad.append("wrong intensities (negative) in some spectra of " + listed(negative))
     measured = raw[raw["background"] != "BACKGROUND_ONLY"]
     over = [s for s in SAMPLES if len(of_sample(measured, s))
             and of_sample(measured, s)["overexposed"].astype(str).str.upper().isin(["YES", "TRUE"]).all()]
     if over:
-        bad.append("all spectra overexposed: " + _names(over))
+        bad.append("all spectra overexposed: " + listed(over))
         if set(over) & set(CALIBRATION_SAMPLES):
-            needed.append(_names([s for s in over if s in CALIBRATION_SAMPLES]) + " that is not overexposed")
+            needed.append(listed([s for s in over if s in CALIBRATION_SAMPLES]) + " that is not overexposed")
     details = [n for c, n in (("instrument_make", "make"), ("instrument_model", "model"), ("grating", "grating"))
                if _unknown(first[c])]
     if details:
@@ -466,8 +467,8 @@ def optical_path_status(df, laser_wl, optical_path, certificates, calmodels=None
         overall = NOT_CALIBRATED
     else:
         overall = REMARKS if bad or needed else GOOD
-    twinning, needed_twinning = twinning_needs(measured, subtracted, x_state, y_state, certificates, relative_power)
-    needed_twinning += _lost_files(raw, ["TiPS_PS", "TiPS_Ti"], lost)
+    twinning, needed_twinning = twinning_needs(measured, subtracted, x_state, y_state, certificates, relative_power, names["TiPS_Ti"])
+    needed_twinning += _lost_files(raw, ["TiPS_PS", "TiPS_Ti"], lost, names)
     return {
         "optical_path": optical_path, "laser_wl": int(laser_wl), "provider": first["provider"],
         "instrument": " ".join(str(first[c]) for c in ("instrument_make", "instrument_model") if not _unknown(first[c])) or "not given",

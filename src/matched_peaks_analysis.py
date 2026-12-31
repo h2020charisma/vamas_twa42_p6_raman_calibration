@@ -1,3 +1,4 @@
+import re
 import os
 import pandas as pd
 import numpy as np
@@ -474,6 +475,12 @@ def plot_calibration_analysis(df, units="nm", output_path='calibration_analysis_
     return fig
 
 
+def _path_order(lab_path):
+    """P6_0701_OP3 before P6_01001_OP1: participant number, instrument, optical path."""
+    digits = re.sub(r"\D", "", lab_path.split("_")[1])
+    return int(digits[:-2] or 0), int(digits[-2:] or 0), lab_path
+
+
 def plot_peak_stability_across_providers(df, units="nm", before_after=None):
     """
     Per reference peak, show how the detected/fitted position varies across
@@ -522,37 +529,44 @@ def plot_peak_stability_across_providers(df, units="nm", before_after=None):
             })
     summary_df = pd.DataFrame(summary_list)
 
-    n_refs = len(references)
-    n_cols = min(3, n_refs) if n_refs > 0 else 1
-    n_rows = int(np.ceil(n_refs / n_cols)) if n_refs > 0 else 1
+    # the neon lines differ between the lasers, the bands of a sample do not
+    lasers = df.drop_duplicates('lab_path').set_index('lab_path')['laser_wl'].astype(int)
+    groups = [[wl] for wl in sorted(lasers.unique())] if units == "nm" else [sorted(lasers.unique())]
+    tables = []
+    for group in groups:
+        rows = sorted((path for path in lab_paths if lasers[path] in group), key=lambda path: (lasers[path], _path_order(path)))
+        table = summary_df.pivot(index='lab_path', columns='reference', values='error_mean').loc[rows]
+        tables.append((group, table.dropna(axis=1, how='all')))
 
-    fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.6 * n_cols, 3.0 * n_rows), squeeze=False, layout="constrained")
-    axes = axes.flatten()
-
-    colors = plt.cm.tab10(np.linspace(0, 1, len(lab_paths))) if len(lab_paths) > 0 else []
-    lab_path_color = dict(zip(lab_paths, colors))
-
-    for idx, reference in enumerate(references):
-        ax = axes[idx]
-        sub = summary_df[summary_df['reference'] == reference].sort_values('lab_path')
-        if len(sub) == 0:
-            continue
-        x = np.arange(len(sub))
-        ax.errorbar(x, sub['error_mean'], yerr=sub['error_std'], fmt='o', markersize=5,
-                    capsize=3, color=COLORS["measured"], ecolor=COLORS["measured"], alpha=0.9,
-                    linewidth=1.2, markeredgecolor='white', markeredgewidth=0.5)
-        ax.axhline(0, color='black', linestyle='--', alpha=0.6, linewidth=1.0)
-        ax.set_xticks(x)
-        ax.set_xticklabels(sub['lab_path'], rotation=90, ha='center', fontsize=8)
-        ax.set_ylabel(f'Error ({units})')
-        ax.set_title(f'Reference {reference:g} {units}')
-        ax.grid(True)
-        ax.margins(x=0.1)
-
-    for idx in range(n_refs, len(axes)):
-        axes[idx].set_visible(False)
-
-    fig.suptitle(f'Peak position stability across providers ({before_after})')
+    # a few large errors must not make all others look the same: the colour ends at the 95 % point
+    limit = float(np.nanquantile(summary_df['error_mean'].abs(), 0.95)) or 1.0
+    heights = [len(table) + 3 for _, table in tables]
+    fig, axes = plt.subplots(len(tables), 1, figsize=(10.8, 0.24 * sum(heights) + 1), squeeze=False,
+                             height_ratios=heights, layout="constrained")
+    unit = "cm⁻¹" if units == "cm-1" else units
+    decimals = 1 if units == "cm-1" else 2
+    for ax, (group, table) in zip(axes[:, 0], tables):
+        image = ax.pcolormesh(np.ma.masked_invalid(table.to_numpy(dtype=float)), cmap="RdBu_r", vmin=-limit, vmax=limit,
+                              edgecolors="white", linewidth=0.8)
+        for (row, column), value in np.ndenumerate(table.to_numpy(dtype=float)):
+            if np.isfinite(value):
+                ax.text(column + 0.5, row + 0.5, f"{round(value, decimals) + 0.0:.{decimals}f}".replace("-", "−"), ha="center", va="center",
+                        fontsize=7 if table.shape[1] <= 20 else 5.5,
+                        color="white" if abs(value) > 0.6 * limit else "#191919")
+        ax.set_yticks(np.arange(len(table)) + 0.5, [f"{path.replace('_OP', ' OP').replace('_SSL', ' SSL')}, {lasers[path]} nm"
+                                                    for path in table.index], fontsize=7)
+        ax.set_xticks(np.arange(table.shape[1]) + 0.5, [f"{reference:.{decimals}f}" for reference in table.columns],
+                      rotation=90 if table.shape[1] > 12 else 0, fontsize=7)
+        ax.tick_params(length=0)
+        ax.invert_yaxis()
+        ax.grid(False)
+        ax.spines[:].set_visible(False)
+        ax.set_xlabel(f"Reference peak / {unit}")
+        if len(tables) > 1:
+            ax.set_title(f"{group[0]} nm laser")
+    fig.colorbar(image, ax=axes[:, 0].tolist(), extend="both", shrink=0.6, aspect=30,
+                 label=f"Measured − reference / {unit}")
+    fig.suptitle(f'Error of each reference peak after calibration ({before_after}); empty: not matched')
 
     return fig, summary_df
 

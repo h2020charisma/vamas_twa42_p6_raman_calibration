@@ -8,6 +8,7 @@ from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
 from calibration_plots import plot_neon_calibration
+from figure_files import FigureFiles
 from plot_style import panel_figsize, COLORS
 from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile, get_si_window,
                    load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_exclude,
@@ -41,6 +42,7 @@ test_offset = 0
 
 
 logger = init_logging(Path(product["nb"]).parent , f"spectracal_{key}.log", roots=[config_root])
+figures = FigureFiles(product.get("figures"), key=key)
 
 def get_calibration_boundaries(model_ne):
     model = model_ne.model
@@ -178,6 +180,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             plt.show()
             try:
                 plot_neon_calibration(model_neon1, title=f"{key} {laser_wl}nm {optical_path}")
+                figures.save(plt.gcf(), "neon", "Wavenumber calibration with the neon lines",
+                             laser_wl=laser_wl, optical_path=optical_path)
                 plt.show()
             except Exception as err:  # only a diagnostic figure, the calibration goes on
                 logger.exception(err)
@@ -262,6 +266,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             logger.info(model_si)
             plot_fit(model_si.fit_res, ax, linestyle='--')
             ax.legend()
+            figures.save(fig, "laser_zeroing", "Silicon peak used for the laser zeroing",
+                         laser_wl=laser_wl, optical_path=optical_path)
             # print("fit_res", model_si.fit_res)
             logger.debug(len(spe_sil_ne_calib.x))
             display(model_si.peaks)
@@ -304,6 +310,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                                 prominence_coeff=get_config_prominence_coeff(_config, key, "si"))
         if len(fitres) > 0:
             plot_si_peak(spe_sil, spe_test, fitres)
+            figures.save(plt.gcf(), "silicon", "Silicon before and after the wavenumber calibration",
+                         laser_wl=laser_wl, optical_path=optical_path)
 
         # not neon: it may be in nm, its calibration is in the figure of the matched lines
         tags = [si_tag, pst_tag, apap_tag, calcite_tag]
@@ -344,6 +352,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         for idx in range(n_plots, len(axes)):
             axes[idx].set_visible(False)
 
+        figures.save(fig, "samples_x", "Samples before and after the wavenumber calibration",
+                     laser_wl=laser_wl, optical_path=optical_path)
         plt.show()
     matched_peaks["key"] = key
     matched_peaks["match_mode"] = match_mode

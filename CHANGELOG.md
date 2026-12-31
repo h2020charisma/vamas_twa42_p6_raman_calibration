@@ -7,6 +7,19 @@ calibration settings, and a shared publication-style figure setup.
 
 ### Added
 
+- **Results site**: task `results_site` makes one self-contained folder of static pages, `processed_*/site`,
+  with an overview table, one page per participant, the comparison figures, the full reports and the
+  calibration files. All links are relative and nothing is loaded from the internet (checked after each build).
+  It uses products of the other tasks only. The tasks save their figures as files with an index
+  (product `figures` in `pipeline.yaml`).
+- **Twinning site**: task `site_twinning` in `pipeline.twinning.yaml` does the same for the twinning,
+  `processed_*/twinning/site`: a table of all pairs and one page per pair, both calibration modes.
+  `results_site` includes and links it if it is there; build it again after a new twinning (`--force`).
+- `calibration_verify_xy` shows the similarity of the spectra for all three stages: original, x-calibrated
+  and with both corrections.
+- The participants status names the samples by their tags in `env.yaml` in all texts.
+- The error of each reference peak is one table of colours, instruments by reference peaks, instead of one
+  small plot per peak with its own scale.
 - **Twinning (CWA 18134)**
   - `pipeline.twinning.yaml` with the stages load, x-calibration, y-calibration and `twinning`
     (grid `xy`, `x`), implemented in `twinning.py` and `twinning_utils.py`

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "macros.html" import state %}
+{% block name %}Instruments{% endblock %}
+{% block content %}
+<h1>Instruments</h1>
+<p>One row for each laser and optical path. Select a participant for its figures, reports and files.</p>
+<form id="filter">
+<label>Laser <select name="laser"><option value="">all</option>{% for x in lasers %}<option value="{{ x }}">{{ x }} nm</option>{% endfor %}</select></label>
+<label>State <select name="state"><option value="">all</option>{% for x in states %}<option>{{ x }}</option>{% endfor %}</select></label>
+<label>Search <input name="text" type="search" placeholder="instrument, provider, problem"></label>
+<output></output>
+</form>
+<div class="scroll">
+<table class="sortable">
+<thead><tr><th>Participant</th><th>Provider</th><th>Instrument</th><th>Laser / nm</th><th>Optical path</th><th>State</th><th>Wavenumber</th><th>Intensity</th><th>Resolution</th><th>Twinning</th><th>Peak error before / cm⁻¹</th><th>Peak error after / cm⁻¹</th><th>Spectral resolution / cm⁻¹</th><th>Problems</th></tr></thead>
+<tbody>
+{% for r in rows %}
+<tr data-laser="{{ r['Laser, nm'] | clean }}" data-state="{{ r['Overall'] | clean }}">
+<td data-sort="{{ loop.index }}"><a href="instruments/{{ r['Participant'] }}.html{% if r['Laser, nm'] | clean %}#{{ r['Optical path'] | clean }}-{{ r['Laser, nm'] | clean }}{% endif %}">{{ r['Participant'] }}</a></td>
+<td>{{ r['Provider'] | clean }}</td><td>{{ r['Instrument'] | clean }}</td><td>{{ r['Laser, nm'] | clean }}</td><td>{{ r['Optical path'] | clean }}</td>
+<td>{{ state(r['Overall']) }}</td><td>{{ state(r['Wavenumber']) }}</td><td>{{ state(r['Intensity']) }}</td><td>{{ state(r['Resolution']) }}</td>
+<td>{% if twinning and r['Twinning'] | clean %}<a href="twinning/index.html#{{ r['Participant'] }}">{{ r['Twinning'] }}</a>{% else %}{{ r['Twinning'] | clean }}{% endif %}</td>
+<td>{{ r['Mean peak error before, cm-1'] | clean }}</td><td>{{ r['Mean peak error after, cm-1'] | clean }}</td><td>{{ r['Spectral resolution, cm-1'] | clean }}</td>
+<td class="wide">{{ r['Problems'] | clean }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}

@@ -122,9 +122,9 @@ def test_missing_items_and_the_reason_for_no_calibration():
     assert row["overall"] == status_utils.NOT_CALIBRATED
     assert "no Neon spectra" in row["problems"]
     assert row["CAL"] == "no background" and row["S0B"] == "yes" and row["Neon"] == "-"
-    for text in ("intensity standard", "background of calcite", "lost.txt", "Neon, silicon S0N, paracetamol"):
+    for text in ("intensity standard", "background of CAL", "lost.txt", "Neon, S0N, APAP"):
         assert text in row["needed_calibration"]
-    assert "TiPS TiO2 at 5 or more" in row["needed_twinning"]
+    assert "TiPS_Ti at 5 or more" in row["needed_twinning"]
 
 
 def test_good_row(monkeypatch, tmp_path):
@@ -147,7 +147,7 @@ def test_good_row(monkeypatch, tmp_path):
     ({"laser_power_mW": None}, "laser power in mW", status_utils.NOT_READY),
     ({"integration_time_ms": None}, "exposure time", status_utils.NOT_READY),
     ({"overexposed": "YES"}, "not overexposed", status_utils.NOT_READY),
-    ({"background": "BACKGROUND_NOT_SUBTRACTED"}, "background of TiPS TiO2", status_utils.USABLE),
+    ({"background": "BACKGROUND_NOT_SUBTRACTED"}, "background of TiPS_Ti", status_utils.USABLE),
 ])
 def test_what_is_needed_for_twinning(change, words, twinning):
     df = pd.DataFrame([{**_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2), **change} for p in (5, 10, 20, 50, 100)])
@@ -165,13 +165,13 @@ def test_measured_power_is_enough_for_twinning():
 def test_relative_power_for_twinning():
     df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=None) for p in (5, 10, 20, 50, 100)])
     state, needs = status_utils.twinning_needs(df, df, "good", "good", [LED], relative_power=True)
-    assert state == status_utils.USABLE and needs == ["laser power in mW of TiPS TiO2"]
+    assert state == status_utils.USABLE and needs == ["laser power in mW of TiPS_Ti"]
 
 
 def test_too_few_powers_and_dark_spectra_for_twinning():
     df = pd.DataFrame([_row("TIPS_Ti", "OP1", laser_power_percent=p, laser_power_mW=p / 2) for p in (0, 5, 10, 20, 50)])
     assert status_utils.twinning_needs(df, df, "good", "good", [LED]) == (
-        status_utils.USABLE, ["TiPS TiO2 at 5 or more laser powers (now 4)"])
+        status_utils.USABLE, ["TiPS_Ti at 5 or more laser powers (now 4)"])
     assert status_utils.twinning_needs(df[:4], df[:4], "good", "good", [LED])[0] == status_utils.NOT_READY
 
 
@@ -329,3 +329,11 @@ def test_the_state_does_not_depend_on_the_tags():
 def test_units_are_those_of_the_configured_tag():
     units = status_utils.units_of({"templates": {"A": {"units": {"neon": "nm", "scal": "pixel"}}}}, "A", TAGS)
     assert (units("Neon"), units("CAL"), units("PST")) == ("nm", "pixel", "cm-1")
+
+
+def test_the_texts_use_the_tags_of_the_configuration():
+    df = pd.DataFrame([_row("S0B", "OP1")])
+    row = status_utils.optical_path_status(df, 532, "OP1", [LED], titles=status_utils.sample_titles(TAGS))
+    assert "no wavenumber calibration: no usable Ne" in row["problems"]
+    for tag in ("sCal", "PS"):
+        assert tag in row["needed_calibration"]

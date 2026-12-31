@@ -169,7 +169,7 @@ def make_release(
 make_release(results_folder, release_folder, only_if_updated=True, 
              dataset_key=dataset_key, 
              processed_folder=processed_folder,
-             exclude_folders=["processed_False_cluster_pchip"],
+             exclude_folders=["processed_False_cluster_pchip", "site"],
              dryrun=not enable)
 
 if enable:

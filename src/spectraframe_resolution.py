@@ -26,6 +26,7 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
+from figure_files import FigureFiles
 from plot_style import panel_figsize, legend_below, COLORS
 from utils import (average_spe, get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason,
                    init_logging, load_calibration_model, load_config, toc_heading)
@@ -43,6 +44,7 @@ curve_fit_degree = 2
 
 
 logger = init_logging(Path(product["nb"]).parent, f"spectrares_{key}.log", roots=[config_root])
+figures = FigureFiles(product.get("figures"), key=key)
 
 
 def select_spectrum(op_data, tag, prefer_hdr=False):
@@ -56,7 +58,7 @@ def select_spectrum(op_data, tag, prefer_hdr=False):
 
 def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
                sped_sres, calcite_peak, sres, uniform_grid=False,
-               sres_plausible=None):
+               sres_plausible=None, laser_wl=None, optical_path=None):
     fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.7), layout="constrained")
     fig.suptitle(entry_id)
 
@@ -91,6 +93,8 @@ def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
     ax3.set_xlabel("Raman shift / cm⁻¹")
     ax3.set_ylabel("SpeD:SRes")
     ax3.set_title("SpeD:SRes curve")
+    figures.save(fig, "resolution", "Spectral distribution and resolution",
+                 laser_wl=laser_wl, optical_path=optical_path)
     plt.show()
     note = (
         "Narrow dips at a handful of regularly-spaced points in the spectral "
@@ -181,7 +185,8 @@ def main(df, calmodel_path, _config):
         plot_group(entry_id, res.raman_shift, res.sped, res.neon_peaks,
                    res.pixel_res, res.spectral_res, res.sped_sres,
                    calcite_peak, res.spectral_resolution,
-                   uniform_grid=res.uniform_grid, sres_plausible=res.sres_plausible)
+                   uniform_grid=res.uniform_grid, sres_plausible=res.sres_plausible,
+                   laser_wl=laser_wl, optical_path=optical_path)
 
         cols = ["center", "fwhm", "fwhm_nm", "height"]
         if "fwhm_stderr" in res.neon_peaks.columns:

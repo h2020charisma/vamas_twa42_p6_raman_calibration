@@ -1,0 +1,42 @@
+:root { --line: #d5d9de; --soft: #f4f6f8; --text: #1d2329; --muted: #5a6572; --link: #1a5fb4; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, "Segoe UI", Arial, sans-serif; color: var(--text); background: #fff; }
+header { display: flex; flex-wrap: wrap; gap: .5rem 2rem; align-items: baseline; padding: .8rem 1.5rem; border-bottom: 1px solid var(--line); }
+header .home { font-weight: 600; color: var(--text); text-decoration: none; }
+header nav a { margin-right: 1rem; }
+main { padding: 1rem 1.5rem 3rem; max-width: 1500px; margin: 0 auto; }
+footer { padding: 1rem 1.5rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+a { color: var(--link); }
+h1 { font-size: 1.6rem; margin: .6rem 0; }
+h2 { font-size: 1.25rem; margin: 2rem 0 .5rem; }
+h3 { font-size: 1rem; margin: .5rem 0 .3rem; }
+h3.part { font-size: 1.1rem; margin: 1.8rem 0 .3rem; }
+section { border-top: 1px solid var(--line); margin-top: 2rem; }
+.paths { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; }
+form { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; align-items: center; margin: 1rem 0; }
+select, input { font: inherit; padding: .2rem .4rem; }
+input[type=search] { width: 17rem; max-width: 100%; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; vertical-align: top; padding: .35rem .6rem; border-bottom: 1px solid var(--line); }
+thead th { background: var(--soft); }
+.sortable th { cursor: pointer; }
+.sortable th[aria-sort=ascending]::after { content: " ▲"; }
+.sortable th[aria-sort=descending]::after { content: " ▼"; }
+.wide { min-width: 22rem; }
+.facts { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; margin: 1rem 0; }
+.facts th { font-weight: 400; color: var(--muted); }
+dt { font-weight: 600; } dd { margin: 0 0 .5rem; }
+.state { white-space: nowrap; }
+td .state, h2 .state { padding: .1rem .45rem; border-radius: 3px; }
+h2 .state { font-size: .85rem; font-weight: 400; margin-left: .5rem; }
+.state[data-state="PASS"], .state[data-state="Good"], .state[data-state="good"], .state[data-state="within CWA limit"] { background: #d5efd8; }
+.state[data-state="Usable, with remarks"], .state[data-state="outside CWA limit"], .state[data-state="no certificate"] { background: #fdeeba; }
+.state[data-state="FAIL"], .state[data-state="error"], .state[data-state="Not calibrated"], .state[data-state="not calibrated"], .state[data-state="poor"], .state[data-state="no standard"] { background: #f8d0cb; }
+.state[data-state="skipped"], .state[data-state="not_twinable"], .state[data-state="Calibration spectra only"], .state[data-state="Not used"], .state[data-state="not available"] { background: #e6e9ed; }
+.state[data-state=""] { padding: 0; }
+figure { margin: 1rem 0 1.6rem; }
+figure img { max-width: 100%; height: auto; max-height: 90vh; }
+figcaption { color: var(--muted); font-size: 13.5px; }
+details { margin: .7rem 0; } summary { cursor: pointer; }
+@media print { form, header nav { display: none; } }

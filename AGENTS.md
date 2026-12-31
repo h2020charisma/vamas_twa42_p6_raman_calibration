@@ -48,6 +48,8 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
 - `src/pipeline.yaml` — the Ploomber DAG (source of truth for task wiring, products, params).
   `src/pipeline.demo.yaml` is the reduced demo variant; `src/pipeline.twinning.yaml` is the
   CWA 18134 twinning variant (load, x-cal, y-cal, then `twinning` with grid: `xy`, `x`).
+  `src/pipeline.release.yaml`, run after both, makes the site of all results and copies it to the
+  release folder (`release_enable`).
 - `src/env.yaml` / `src/env_example.yaml` — pipeline config: participant keys, tags, paths, options.
   `env.yaml` is machine-specific; **do not commit real local paths** — `env_example.yaml` shows the
   template with `CHANGEIT` placeholders.
@@ -63,6 +65,7 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
   - `twinning.py`, `twinning_utils.py` → CWA 18134 twinning (CF + Q_HI per
     reference/twinned pair, with `ramanchada2.protocols.twinning.TwinningComponent`)
   - `qmatch.py`, `release.py` → matching QC, copy of the site to `release_folder/site`
+  - `release_check.py`, `release_inputs.py` → find and check the products of the other two pipelines for `pipeline.release.yaml`
   - `results_site.py`, `twinning_site.py`, `site_builder.py`, `site_templates/` → all results as one self-contained folder of static
     pages (`processed_*/site`, `processed_*/twinning/site`); copies the products of the other tasks, calculates and draws nothing
   - `figure_files.py` → figures of a task saved as files with an index `figures.csv` (product `figures`)

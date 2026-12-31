@@ -3,9 +3,15 @@ docs/nexus_export_plan.md."""
 from pathlib import Path
 
 import re
+import sys
+
 import yaml
 
 PIPELINE_YAML = Path(__file__).resolve().parents[1] / "src" / "pipeline.yaml"
+sys.path.insert(0, str(PIPELINE_YAML.parent))
+
+import release_inputs  # noqa: E402
+
 PIPELINE_DEMO_YAML = Path(__file__).resolve().parents[1] / "src" / "pipeline.demo.yaml"
 
 
@@ -35,11 +41,11 @@ def test_spectranexus_task_exists_with_expected_upstream():
 
 def test_release_copies_the_site():
     """The site must be made after the NeXus files and the slides, or it silently ships without them."""
-    tasks = _load_tasks()
-    release = next((t for t in tasks if t.get("source") == "release.py"), None)
-    assert release is not None, "release.py task missing from pipeline.yaml"
-    assert release["upstream"] == ["results_site"]
-    assert {"spectranexus_*", "slides"} <= set(_find(tasks, "results_site")["upstream"])
+    tasks = yaml.safe_load((PIPELINE_YAML.parent / "pipeline.release.yaml").read_text(encoding="utf-8"))["tasks"]
+    assert _find(tasks, "release")["upstream"] == ["results_site"]
+    assert set(_find(tasks, "results_site")["upstream"]) == {"release_check", "twinning_site"}
+    assert {"spectranexus_*", "slides"} <= set(release_inputs.CALIBRATION)
+    assert not any(t["source"] in ("release.py", "results_site.py") for t in _load_tasks())
 
 
 def test_pipeline_yaml_is_valid_yaml():

@@ -1,4 +1,4 @@
-"""Static pages with all results of one pipeline run (tasks results_site and site_twinning).
+"""Static pages with all results of one pipeline run (pipeline.release.yaml).
 
 The folder is self-contained: every link is relative and leads to a file in it, and nothing is loaded
 from the internet. `check_links` verifies this after each build.
@@ -359,9 +359,16 @@ def pair_mode(site, row, mode, products, sheets):
 
 
 def build_twinning(upstream, folder, title, context, roots=()):
-    """Make the site of the twinning (CWA 18134) from the products of twinning.py; returns the same as `build`."""
+    """Make the site of the twinning (CWA 18134) from the products of twinning.py; returns the same as `build`.
+
+    upstream: None if there is no twinning, then the folder stays empty and `build` does not link it.
+    """
     site = Site(upstream, folder, title, context, nav=[("Pairs", "index.html")], roots=roots)
     site.prepare()
+    if upstream is None:
+        (site.folder / MARKER).unlink()
+        shutil.rmtree(site.folder / "assets")
+        return {"pages": 0, "files": 0, "megabytes": 0, "warnings": ["no twinning"]}
     products = {mode: upstream["twinning_*"][f"twinning_{mode}"] for mode in MODES}
     sheets = {mode: pd.read_excel(str(p["results_xlsx"]), sheet_name=None) for mode, p in products.items()}
     rows, others = sheets["xy"]["summary"], sheets["x"]["summary"].to_dict("records")

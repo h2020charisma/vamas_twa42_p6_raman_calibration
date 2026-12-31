@@ -187,6 +187,15 @@ uv run ploomber build -e pipeline.twinning.yaml --partially twinning_xy --skip-u
 
 Outputs land under `twinning/xy/` and `twinning/x/` in the folder of the calibration settings, `config_output/processed_{fit_ne_peaks}_{match_mode}_{interpolator}/`: the report, `twinning_results` `.csv`/`.xlsx` (slopes, CF, Q_HI, PASS/FAIL/not_twinable/skipped/error + reasons), the figures and the harmonized spectra (`.h5`).
 
+### Site and release
+
+```sh
+# after pipeline.yaml and pipeline.twinning.yaml; takes minutes, calculates nothing
+uv run ploomber build -e pipeline.release.yaml
+```
+
+Makes one self-contained folder of static pages with all results, `processed_*/site`, and copies it to `release_folder/site` if `release_enable: true` in `env.yaml`. It stops with a message if results are missing or the twinning is older than the calibration. Without `env.twinning.yaml` the site is made without the twinning.
+
 ### Step 2: Run pipeline
 
 ```sh

@@ -1,0 +1,69 @@
+# All results of pipeline.yaml and pipeline.twinning.yaml as one self-contained folder of static pages
+# (processed_*/site), copied to release_folder/site if release_enable is true.
+#
+#   uv run ploomber build -e pipeline.release.yaml
+#
+# Uses env.yaml. Run the other two pipelines first; this one copies their products, calculates and
+# draws nothing, and always makes the site again. No env.twinning.yaml: a site without the twinning.
+
+meta:
+    extract_upstream: False
+
+tasks:
+
+  # finds the products of both pipelines; stops if some are missing, or older than the calibration
+  - source: release_check.py
+    name: "release_check"
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/release_check.html"
+      products: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/release_products.json"
+    params:
+      # settings that select the results, the same for both pipelines
+      settings:
+        config_output: "{{config_output}}"
+        fit_ne_peaks: "{{fit_ne_peaks}}"
+        match_mode: "{{match_mode}}"
+        interpolator: "{{interpolator}}"
+      started: "{{now}}"  # changes every time, so the task always runs, and those after it
+    nbconvert_export_kwargs:
+      exclude_input: True
+
+  - source: twinning_site.py
+    name: "twinning_site"
+    upstream: ["release_check"]
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/twinning_site.html"
+      site: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/site"
+    params:
+      title: "VAMAS TWA 42 Project 6: twinning of Raman instruments (CWA 18134)"
+      context: "Match mode {{match_mode}}, interpolator {{interpolator}}, Ne peak fitting {{fit_ne_peaks}}"
+      # paths in the reports are shown relative to these folders
+      config_root: "{{config_root}}"
+      config_output: "{{config_output}}"
+    nbconvert_export_kwargs:
+      exclude_input: True
+
+  - source: results_site.py
+    name: "results_site"
+    upstream: ["release_check", "twinning_site"]
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/results_site.html"
+      site: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/site"
+    params:
+      title: "VAMAS TWA 42 Project 6: Raman calibration results"
+      context: "Match mode {{match_mode}}, interpolator {{interpolator}}, Ne peak fitting {{fit_ne_peaks}}"
+      config_root: "{{config_root}}"
+      config_output: "{{config_output}}"
+    nbconvert_export_kwargs:
+      exclude_input: True
+
+  - source: release.py
+    name: "release"
+    upstream: ["results_site"]
+    product:
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/assessment/release.html"
+    params:
+      release_folder: "{{release_folder}}"
+      enable: "{{release_enable}}"
+    nbconvert_export_kwargs:
+      exclude_input: True

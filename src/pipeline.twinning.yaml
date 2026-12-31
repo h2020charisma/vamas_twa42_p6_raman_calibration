@@ -103,21 +103,3 @@ tasks:
       exclude_input: True
     grid:
       mode: ["xy", "x"]
-
-
-  # The results as one self-contained folder of static pages, like results_site in pipeline.yaml.
-  # Copies products of twinning_*, calculates and draws nothing.
-  - source: twinning_site.py
-    name: "site_twinning"  # not twinning_*, it would be its own upstream
-    upstream: ["twinning_*"]
-    product:
-      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/twinning_site.html"
-      site: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/site"
-    params:
-      title: "VAMAS TWA 42 Project 6: twinning of Raman instruments (CWA 18134)"
-      context: "Match mode {{match_mode}}, interpolator {{interpolator}}, Ne peak fitting {{fit_ne_peaks}}"
-      # paths in the reports are shown relative to these folders
-      config_root: "{{config_root}}"
-      config_output: "{{config_output}}"
-    nbconvert_export_kwargs:
-      exclude_input: True

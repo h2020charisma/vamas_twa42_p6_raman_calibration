@@ -12,9 +12,12 @@ calibration settings, and a shared publication-style figure setup.
   calibration files. All links are relative and nothing is loaded from the internet (checked after each build).
   It uses products of the other tasks only. The tasks save their figures as files with an index
   (product `figures` in `pipeline.yaml`).
-- **Twinning site**: task `site_twinning` in `pipeline.twinning.yaml` does the same for the twinning,
-  `processed_*/twinning/site`: a table of all pairs and one page per pair, both calibration modes.
-  `results_site` includes and links it if it is there; build it again after a new twinning (`--force`).
+- **Twinning site**: `twinning_site` does the same for the twinning, `processed_*/twinning/site`: a table of
+  all pairs and one page per pair, both calibration modes, with the meaning of PASS and FAIL. The results
+  site includes and links it.
+- **Release pipeline**: `pipeline.release.yaml` makes both sites and copies the site to `release_folder/site`
+  if `release_enable` is true. Run it after `pipeline.yaml` and `pipeline.twinning.yaml`; it stops if results
+  are missing or the twinning is older than the calibration. These two make no site and no release any more.
 - `calibration_verify_xy` shows the similarity of the spectra for all three stages: original, x-calibrated
   and with both corrections.
 - `release.py` copies only the site, to `release_folder/site`; other files there are not touched.

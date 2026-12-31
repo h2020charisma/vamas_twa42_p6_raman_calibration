@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 from IPython.display import HTML, display
 
+import release_inputs
 import site_builder
 from utils import init_logging, toc_heading
 
@@ -23,8 +24,8 @@ config_output = None
 logger = init_logging(Path(product["nb"]).parent, "twinning_site.log")
 
 toc_heading("Twinning site", "h1")
-result = site_builder.build_twinning(upstream, product["site"], title, context,
-                                     roots=[config_root, config_output])
+inputs = release_inputs.load(upstream["release_check"]["products"], "twinning", release_inputs.TWINNING)
+result = site_builder.build_twinning(inputs, product["site"], title, context, roots=[config_root, config_output])
 display(HTML(f"<p>{result['pages']} pages, {result['files']} files, {result['megabytes']:.0f} MB. {context}.</p>"))
 for message in result["warnings"]:
     logger.warning(message)

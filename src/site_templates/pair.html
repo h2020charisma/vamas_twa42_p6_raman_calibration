@@ -8,6 +8,7 @@
 {% set r = m.row %}
 <section id="{{ m.mode }}">
 <h2>{{ m.heading[0] | upper }}{{ m.heading[1:] }} {{ state(r.verdict) }}</h2>
+{% if r.Q_HI_mean | clean %}<p>{{ r.verdict }}: the mean Q_HI of {{ r.n_powers_fit | clean }} laser powers is {{ r.Q_HI_mean | clean }}, {{ "above" if r.verdict == "PASS" else "not above" }} 0.9 (<a href="{{ root }}index.html">what this means</a>).</p>{% endif %}
 {% if r.reason | clean %}<p>{{ r.reason | clean }}</p>{% endif %}
 {% if r.notes | clean %}<p>Notes: {{ r.notes | clean }}</p>{% endif %}
 {% if r.CF | clean %}

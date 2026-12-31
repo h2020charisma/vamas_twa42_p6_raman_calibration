@@ -1,4 +1,6 @@
 """Figures saved by the tasks and the static site made from them; small made-up products, no data."""
+import json
+import os
 import sys
 from fnmatch import fnmatch
 from pathlib import Path
@@ -14,6 +16,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 
+import release_inputs  # noqa: E402
 import site_builder  # noqa: E402
 from figure_files import FigureFiles, read_index  # noqa: E402
 from utils import without_local_paths  # noqa: E402
@@ -147,11 +150,10 @@ def test_broken_and_external_links_are_reported(tmp_path):
     assert len(site_builder.check_links(tmp_path)) == 3
 
 
-def test_every_task_with_figures_is_upstream_of_the_site():
+def test_every_task_with_figures_is_in_the_site():
     tasks = yaml.safe_load((SRC / "pipeline.yaml").read_text(encoding="utf-8"))["tasks"]
-    site = next(t for t in tasks if t["source"] == "results_site.py")
     names = {t["name"].replace("[[key]]", "*").replace("[[mode]]", "*") for t in tasks if "figures" in t["product"]}
-    assert len(names) == 6 and names <= set(site["upstream"])
+    assert len(names) == 6 and names <= set(release_inputs.CALIBRATION)
 
 
 @pytest.mark.parametrize("units, panels", [("nm", 2), ("cm-1", 1)])
@@ -217,7 +219,7 @@ def test_twinning_site_and_its_link(tmp_path, twinning, upstream):
 
 
 def test_no_task_is_its_own_upstream():
-    for name in ("pipeline.yaml", "pipeline.twinning.yaml"):
+    for name in ("pipeline.yaml", "pipeline.twinning.yaml", "pipeline.release.yaml"):
         tasks = yaml.safe_load((SRC / name).read_text(encoding="utf-8"))["tasks"]
         for task in tasks:
             upstream = task.get("upstream") or []
@@ -253,3 +255,63 @@ def test_only_the_site_is_released(tmp_path, twinning):
     (release / "site" / "site.txt").unlink()
     with pytest.raises(ValueError):
         site_builder.publish(site, release)
+
+
+def test_products_are_read_from_the_pipeline(tmp_path, monkeypatch):
+    """With the names Ploomber gives the products of a grid, and the settings of the release."""
+    monkeypatch.chdir(SRC)
+    env = yaml.safe_load((SRC / "env.twinning.example.yaml").read_text(encoding="utf-8"))
+    env.update(config_output=str(tmp_path), fit_ne_peaks=True)
+    (tmp_path / "env.yaml").write_text(yaml.safe_dump(env), encoding="utf-8")
+    settings = {"config_output": str(tmp_path), "fit_ne_peaks": False, "match_mode": "m", "interpolator": "i"}
+    tasks = release_inputs.read_pipeline("pipeline.twinning.yaml", tmp_path / "env.yaml", settings)
+    inputs = release_inputs.select(tasks, release_inputs.TWINNING)["twinning_*"]
+    assert set(inputs) == {"twinning_xy", "twinning_x"}
+    path = Path(inputs["twinning_xy"]["results_xlsx"])
+    assert path.is_relative_to(tmp_path / "processed_False_m_i") and path.stem.startswith("twinning_results")
+    assert any(u.startswith("spectracaly_") for u in tasks["twinning_xy"]["upstream"])
+    with pytest.raises(ValueError, match="config_output"):
+        release_inputs.read_pipeline("pipeline.twinning.yaml", tmp_path / "env.yaml", {**settings, "config_output": "other"})
+
+
+def test_missing_and_old_products_are_found(tmp_path):
+    def task(name, age, *upstream, **products):
+        (tmp_path / name).write_text("x")
+        os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
+        return {"products": {"nb": str(tmp_path / name), **products}, "upstream": list(upstream)}
+
+    tasks = {"spectracal_A": task("a", 10), "twinning_xy": task("t", 5, "spectracal_A"), "qmatch_A": task("q", 99, "spectracal_A")}
+    patterns = ["spectracal_*", "twinning_*"]
+    assert release_inputs.check(tasks, patterns) == ([], [])
+    tasks["spectracal_A"] = task("a", 1, figures=str(tmp_path / "lost"))
+    assert release_inputs.check(tasks, patterns) == (["figures of spectracal_A"], ["twinning_xy is older than spectracal_A"])
+
+
+def test_site_without_twinning(tmp_path, upstream):
+    result = site_builder.build_twinning(None, tmp_path / "ts", "Twinning", "")
+    assert result["pages"] == 0 and (tmp_path / "ts").is_dir()
+    site_builder.build(upstream, tmp_path / "site", "Study", "", tmp_path / "ts")
+    assert "twinning/index.html" not in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    site_builder.build_twinning(None, tmp_path / "ts", "Twinning", "")
+
+
+def test_scripts_of_the_release_pipeline(tmp_path, upstream, twinning, monkeypatch):
+    """From the products found by release_check.py to the released site."""
+    def tasks(inputs):
+        flat = {}
+        for name, value in inputs.items():
+            flat.update(value if name.endswith("*") else {name: value})
+        return {name: {"products": {k: str(v) for k, v in p.items()}, "upstream": []} for name, p in flat.items()}
+
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "p.json").write_text(json.dumps({"calibration": tasks(upstream), "twinning": tasks(twinning)}), encoding="utf-8")
+    made = {"release_check": {"products": str(out / "p.json")}}
+    for script, products in (("twinning_site", ["nb", "site"]), ("results_site", ["nb", "site"]), ("release", ["nb"])):
+        made[script] = {name: str(out / f"{script}_{name}") for name in products}
+        head, body = (SRC / f"{script}.py").read_text(encoding="utf-8").split("\n# -\n", 1)
+        exec(compile(f"{head}\nglobals().update(_injected)\n{body}", f"{script}.py", "exec"), {"__name__": script, "_injected": {
+            "product": made[script], "upstream": made, "release_folder": str(tmp_path / "release"), "enable": True}})
+    released = tmp_path / "release" / "site"
+    assert (released / "twinning" / "index.html").is_file()
+    assert 'href="twinning/index.html#P6_0701"' in (released / "index.html").read_text(encoding="utf-8")

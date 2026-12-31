@@ -87,7 +87,8 @@ tasks:
       config_templates: "{{config_templates}}"
       config_root: "{{config_root}}"
       pst_tag: "{{pst_tag}}"
-      apap_tag: "{{apap_tag}}"      
+      apap_tag: "{{apap_tag}}"
+      calcite_tag: "{{calcite_tag}}"
     grid:
       key: "{{dataset_key}}"
 

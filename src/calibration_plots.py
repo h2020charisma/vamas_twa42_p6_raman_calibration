@@ -3,7 +3,8 @@
 The figures of one calibration are in ramanchada2 (``ramanchada2.protocols.calibration.figures``):
 ``plot_x_calibration`` shows which Ne peaks are matched and how well the curve fits them,
 ``plot_y_calibration`` the measured intensity standard with the curve fitted to it, the correction
-factor and a sample before and after the correction. Here are the settings and the sample for them, and
+factor and a sample before and after the correction. Here are the settings and the sample for them
+(``plot_intensity_calibration`` for the latter), and
 ``plot_laser_comparison``, which shows whether the lasers agree on the band intensities of a sample after
 the correction.
 """
@@ -14,11 +15,11 @@ import numpy as np
 import pandas as pd
 from matplotlib.lines import Line2D
 from ramanchada2.misc.plot_style import LIGHT_GRID, RAMAN_SHIFT_LABEL
-from ramanchada2.protocols.calibration.figures import plot_x_calibration
+from ramanchada2.protocols.calibration.figures import CH_BANDS, plot_x_calibration, plot_y_calibration
 
 from plot_style import COLORS, PALETTE
 from status_utils import CALCITE, PARACETAMOL, POLYSTYRENE
-from utils import average_spe, calibrate_sample
+from utils import average_spe, calibrate_sample, get_figure_sample
 
 # True: the curve is dashed beyond the first and the last matched line, where it is extrapolated.
 # False: one solid line.
@@ -30,15 +31,16 @@ def plot_neon_calibration(model_ne, title=None, si_peak=None):
     return plot_x_calibration(model_ne, title=title, si_peak=si_peak, dashed_extrapolation=DASHED_EXTRAPOLATION)
 
 
-def corrected_sample(op_data, xcalmodel, ycal, pst_tag, apap_tag):
-    """Polystyrene, or paracetamol if it was not measured, for plot_y_calibration.
+def corrected_sample(op_data, xcalmodel, ycal, tags):
+    """The first of the samples that was measured, for plot_y_calibration.
 
     Returns:
-        (tag, reference band, x-calibrated, x- and y-calibrated) or None
+        (tag, reference band, x-calibrated, x- and y-calibrated) or None. The band is that of
+        LASER_COMPARISON, for other samples the strongest one.
     """
     if xcalmodel is None:
         return None
-    for tag, role in ((pst_tag, "pst_tag"), (apap_tag, "apap_tag")):
+    for tag, sample in tags.items():
         spe = average_spe(op_data, tag)
         if spe is None:
             continue
@@ -47,8 +49,35 @@ def corrected_sample(op_data, xcalmodel, ycal, pst_tag, apap_tag):
         except Exception:
             traceback.print_exc()
             continue
-        return tag, LASER_COMPARISON[role]["band"], before, after
+        band = sample["band"] if sample else float(before.x[np.argmax(before.y)])
+        return tag, band, before, after
     return None
+
+
+def plot_intensity_calibration(ycal, title, op_data, xcalmodel, roles, config, key):
+    """plot_y_calibration of ramanchada2 with a sample of this optical path.
+
+    The sample is the one of "figure_sample" in the configuration, otherwise polystyrene, or paracetamol
+    if that was not measured. The enlarged range is "zoom" of the configuration, otherwise the second
+    range of the sample in LASER_COMPARISON (none for calcite), for other samples the C–H bands.
+
+    Args:
+        roles: tags by role, e.g. {"pst_tag": "PST"}, see LASER_COMPARISON
+        config, key: the pipeline configuration and the participant
+    Returns the axes by name.
+    """
+    samples = {tag: LASER_COMPARISON[role] for role, tag in roles.items()}
+    chosen = get_figure_sample(config, key)
+    order = [chosen.get("tag"), roles["pst_tag"], roles.get("apap_tag")]
+    sample = corrected_sample(op_data, xcalmodel, ycal, {tag: samples.get(tag) for tag in order if tag})
+    zoom = CH_BANDS
+    if sample is not None:
+        tag = sample[0]
+        if tag in samples:
+            zoom = (*samples[tag]["ranges"], None)[1]
+        if "zoom" in chosen and tag == chosen.get("tag", roles["pst_tag"]):
+            zoom = chosen["zoom"]
+    return plot_y_calibration(ycal, title, sample, zoom=zoom)
 
 
 LASER_COLORS = {532: PALETTE[5], 785: PALETTE[7]}
@@ -56,7 +85,8 @@ LASER_COLORS = {532: PALETTE[5], 785: PALETTE[7]}
 # apap_tag: paracetamol, calcite_tag: calcite). The tags themselves come from the configuration.
 # All limits in cm-1.
 #   band: height 1 in the figure, a strong band near 1000 cm-1, from the reference lists of status_utils
-#   ranges: parts of the spectrum with bands, one panel each
+#   ranges: parts of the spectrum with bands, one panel each; the second one is also enlarged in the
+#       figure of the intensity calibration
 #   reference: limits of the area that the other band areas are divided by, and its name
 #   areas: limits of the band areas; they depend less on the spectral resolution than heights do
 #   top: end of the intensity axis, for a sample whose other bands are much lower than the reference band

@@ -143,6 +143,8 @@ Differences between the objectives are then not corrected.
 - **(c) Polystyrene** (paracetamol if there is no polystyrene) before and after the correction, both
   normalized to the band next to 1000 cm⁻¹, so that the change of the other bands is visible. The panel
   next to it enlarges the C–H bands (2800–3100 cm⁻¹); it is empty if the spectrum does not reach them.
+  `figure_sample` in the configuration selects another sample and range (see
+  [`README_config.md`](../README_config.md)).
 
 ## Do the lasers agree after the correction?
 

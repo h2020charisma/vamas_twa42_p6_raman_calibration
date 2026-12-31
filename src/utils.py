@@ -373,6 +373,17 @@ def get_intensity_standard(_config, key, optical_path):
     return preferred
 
 
+def get_figure_sample(_config, key):
+    """Sample in the figure of the intensity calibration, "figure_sample" of the participant, or next to
+    "templates" for all: {"tag": "CAL", "zoom": [250, 800]}. {} if not set, see plot_intensity_calibration.
+    """
+    sample = _config.get("templates", {}).get(key, {}).get("figure_sample", _config.get("figure_sample", {}))
+    zoom = sample.get("zoom")
+    if zoom is not None and not (isinstance(zoom, list) and len(zoom) == 2 and zoom[0] < zoom[1]):
+        raise ValueError(f"{key}: zoom of figure_sample is {zoom!r}, expected [from, to] in cm-1 or null")
+    return sample
+
+
 def get_config_fitkw(_config, key, tag="ne"):
     return _config.get("templates", {}).get(key, {}).get("fit_kw", {}).get(tag, {'profile': 'Gaussian', 'vary_baseline': False})
 

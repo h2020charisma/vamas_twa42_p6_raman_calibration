@@ -60,6 +60,7 @@ tasks:
       config_root: "{{config_root}}"
       pst_tag: "{{pst_tag}}"
       apap_tag: "{{apap_tag}}"
+      calcite_tag: "{{calcite_tag}}"
     grid:
       key: "{{calibration_key}}"
 

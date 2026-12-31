@@ -19,6 +19,7 @@ from ramanchada2.spectrum import Spectrum  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import calibration_plots as cp  # noqa: E402
+from utils import get_figure_sample  # noqa: E402
 from ramanchada2.protocols.calibration import figures as rc  # noqa: E402
 
 WL = 785
@@ -234,6 +235,49 @@ def test_the_sample_is_normalized_to_the_same_band_before_and_after():
         ratios.append(y[np.abs(x - 1602.3) < 10].max())
     # the response decreases with the Raman shift, so the correction raises the band at 1602 cm-1
     assert ratios[1] / ratios[0] == pytest.approx(np.exp(601 / 1500), rel=0.05)
+
+
+ROLES = {"pst_tag": "PST", "apap_tag": "APAP", "calcite_tag": "CAL"}
+
+
+def _intensity_figure(monkeypatch, config, measured):
+    """Axes of plot_intensity_calibration for an optical path with these samples."""
+    ycal = _ycal()
+    before = _sample(ycal)[2]
+    monkeypatch.setattr(cp, "average_spe", lambda op_data, tag: before if tag in measured else None)
+    monkeypatch.setattr(cp, "calibrate_sample", lambda spe, xcalmodel, ycal: (spe, spe, ycal.process(spe)))
+    axes = cp.plot_intensity_calibration(ycal, "title", None, object(), ROLES, config, "A")
+    return axes["sample"].get_title(loc="left").split()[1].rstrip(","), axes["zoom"].get_xlim() if "zoom" in axes else None
+
+
+@pytest.mark.parametrize("setting, measured, expected", [
+    ({}, ["PST", "APAP"], ("PST", (2800, 3100))),
+    ({}, ["APAP"], ("APAP", (2800, 3100))),
+    ({"tag": "APAP"}, ["PST", "APAP"], ("APAP", (2800, 3100))),
+    ({"tag": "CAL"}, ["PST", "CAL"], ("CAL", None)),
+    ({"tag": "CAL", "zoom": [250, 800]}, ["PST", "CAL"], ("CAL", (250, 800))),
+    ({"tag": "CAL", "zoom": [250, 800]}, ["PST"], ("PST", (2800, 3100))),  # not measured
+    ({"tag": "TiPS"}, ["PST", "TiPS"], ("TiPS", (2800, 3100))),
+    ({"zoom": [1550, 1650]}, ["PST"], ("PST", (1550, 1650))),
+    ({"zoom": None}, ["PST"], ("PST", None)),
+])
+def test_the_sample_and_the_enlarged_range_are_settings(monkeypatch, setting, measured, expected):
+    assert _intensity_figure(monkeypatch, {"templates": {"A": {"figure_sample": setting}}}, measured) == expected
+    assert _intensity_figure(monkeypatch, {"templates": {"A": {}}, "figure_sample": setting}, measured) == expected
+
+
+def test_a_sample_without_a_known_band_is_normalized_to_its_strongest_one(monkeypatch):
+    x = np.arange(200.0, 3400.0)
+    spe = Spectrum(x=x, y=1 + np.exp(-((x - 640) / 5) ** 2))
+    monkeypatch.setattr(cp, "average_spe", lambda op_data, tag: spe)
+    monkeypatch.setattr(cp, "calibrate_sample", lambda spe, xcalmodel, ycal: (spe, spe, spe))
+    assert cp.corrected_sample(None, object(), None, {"TiPS": None})[:2] == ("TiPS", 640)
+
+
+@pytest.mark.parametrize("zoom", [100, [3100, 2800], [1, 2, 3]])
+def test_a_wrong_enlarged_range_is_reported(zoom):
+    with pytest.raises(ValueError, match="figure_sample"):
+        get_figure_sample({"figure_sample": {"zoom": zoom}}, "A")
 
 
 def test_a_fit_that_goes_through_zero_keeps_the_scale_of_the_factor_readable():

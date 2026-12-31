@@ -1,8 +1,7 @@
 import pandas as pd
 import os.path
 from pathlib import Path
-from ramanchada2.protocols.calibration.figures import plot_y_calibration
-from calibration_plots import LASER_COMPARISON, corrected_sample
+from calibration_plots import LASER_COMPARISON, plot_intensity_calibration
 from plot_style import panel_figsize, COLORS
 from utils import (load_config, load_calibration_model)
 from ramanchada2.protocols.calibration.serialization import export_cwa_y
@@ -28,6 +27,7 @@ key = None
 upstream = None
 pst_tag = None
 apap_tag = None
+calcite_tag = None
 # -
 
 
@@ -181,9 +181,13 @@ def main(df, calmodel_path, config):
             title = f"[{key}] {laser_wl}nm {optical_path}"
             if srm_optical_path != optical_path:
                 title += f", standard of {srm_optical_path}"
-            plot_y_calibration(ycal, title, corrected_sample(
-                op_data, load_calibration_model(laser_wl, optical_path, calmodel_path), ycal, pst_tag, apap_tag))
-            plt.show()
+            try:
+                plot_intensity_calibration(
+                    ycal, title, op_data, load_calibration_model(laser_wl, optical_path, calmodel_path),
+                    {"pst_tag": pst_tag, "apap_tag": apap_tag, "calcite_tag": calcite_tag}, config, key)
+                plt.show()
+            except Exception as err:  # e.g. a wrong figure_sample, the model is saved already
+                logger.exception(err)
         if ycalmodels:
             tables.append(report_standards(
                 op_data, laser_wl, optical_path, load_calibration_model(laser_wl, optical_path, calmodel_path),

@@ -1,0 +1,88 @@
+# Text below each figure of the sites, by the kind of the figure (column `kind` of figures.csv).
+
+# one optical path
+neon: >-
+  Left: measured neon peaks (blue, horizontal axis) matched to the reference neon lines (red, vertical axis);
+  each black point is a matched pair, open circles are peaks that were not matched. Top right: the correction,
+  reference minus measured, with the fitted curve; dashed is extrapolated. Bottom right: what remains after
+  the correction.
+laser_zeroing: >-
+  Silicon peak after the calibration with the neon lines, with the fitted peak (red, dashed). The position
+  found (vertical line) is set to 520.45 cm⁻¹; this gives the laser wavelength.
+silicon: >-
+  Check of the finished wavenumber calibration: silicon before (blue) and after (orange), with the fitted peak
+  (grey). The fitted position should be at the reference, 520.45 cm⁻¹ (red dashed line).
+samples_x: >-
+  Averaged spectra of silicon, polystyrene, paracetamol and calcite before and after (orange, dashed) the wavenumber
+  calibration. An empty panel: not measured. The intensities are not corrected here.
+intensity: >-
+  (a) Certified intensity of the standard (dashed), its measured spectrum and the fit; below, measured minus fit.
+  (b) Correction factor that the spectra are multiplied by, certified divided by measured, 1 at 1000 cm⁻¹,
+  logarithmic axis. (c) A sample before and after the correction, both with height 1 at the same band. Where the
+  factor is large, it makes the noise larger too.
+intensity_standards: >-
+  All intensity standards measured with this optical path. Left: their correction factors, 1 at 1000 cm⁻¹,
+  logarithmic axis; the one marked "used" corrects the results. Middle and right: polystyrene and paracetamol without
+  the correction ("x only") and corrected with each standard. Good standards should give the same spectrum.
+samples: >-
+  Each sample before (blue, left axis) and after (orange, dashed, right axis) the calibration, on the same range for
+  all instruments. The original spectra are normalized from 0 to 1. After an intensity calibration the relative
+  heights of the bands change.
+resolution: >-
+  Left: spectral distribution (SpeD), the width in cm⁻¹ that one pixel covers; narrow dips are seams of the
+  detector. Middle: width (FWHM) of the neon peaks (points), the pixel resolution curve through them, and the
+  spectral resolution curve, scaled with the calcite band at 1086 cm⁻¹ (cross). Right: SpeD divided by the
+  spectral resolution; well below 1 means that the pixels are fine enough for the optics.
+
+# all instruments
+lasers: >-
+  The same sample measured with each laser, (a) before and (b) after the intensity correction, with height 1 at
+  the reference band. Line: median of the optical paths; coloured band: their middle half. After the correction the
+  lasers should be closer to each other, but not equal: the scattering itself depends on the laser wavelength.
+similarity: >-
+  One row for each stage of the calibration. Left: cosine similarity of all pairs of spectra, 1 means the same
+  shape; the calibration should move the values to the right. Right: the similarity of each pair, dark is similar,
+  with the spectra grouped by similarity; the order can differ between the rows.
+peak_errors: >-
+  Error: measured minus reference position of the matched peaks, without the outliers. The colours are the stages of the
+  calibration. First row: all errors, the mean absolute error of each optical path, and the errors along
+  the axis. Second row: mean error and standard deviation of each optical path; a mean far from 0 is a systematic
+  shift. Peak count: number of matched peaks. Improvement: how much smaller the mean absolute error is after the
+  step; red bars are optical paths that became worse. Points below the dashed line have become better.
+peak_stability: >-
+  One row for each optical path, one column for each reference peak. The number and the colour are the error
+  after the calibration, measured minus reference: red is too high, blue is too low, pale is close to 0. Empty: the peak was
+  not matched. A column with one colour points to the reference peak, a row with one colour to the instrument.
+  The colour scale ends at the 95 % point of the errors, so larger ones all have the darkest colour; read the number.
+resolution_bars: >-
+  Spectral resolution of each optical path from the width of the calcite band at 1086 cm⁻¹ (ASTM E2529); lower is
+  sharper. The colours are the lasers; compare only within a laser. Optical paths without a usable calcite spectrum
+  are not shown.
+resolution_curves: >-
+  Left: spectral distribution, the width in cm⁻¹ that one pixel covers; lower is finer. "Resampled grid": the
+  instrument exports interpolated spectra, so the line shows the export and not the detector. Right: spectral
+  resolution along the axis; lower is sharper. Thin dotted: without a usable calcite spectrum, from neon only. Black
+  dotted: the largest width of all instruments, which all would have to be brought to for the same resolution.
+sped_sres: >-
+  Spectral distribution divided by the spectral resolution. Well below 1: the pixels are fine enough for the
+  optics. Close to 1 or above: the pixels are too coarse, and close peaks can not be separated.
+heatmap: >-
+  One line for each spectrum, bright is intense, in the same order before (top) and after (bottom) the calibration.
+  After it the bands should be in straight vertical lines.
+spectra: >-
+  One panel for each optical path: the spectrum before (blue) and after (orange, dashed) the calibration, normalized.
+
+# a twinned pair; RI_R: reference instrument, RI_T: twinned instrument
+twinning_evaluation: >-
+  RI_R is the reference instrument, RI_T the twinned one. (a) Intensity of the reference band at each laser power,
+  with the regression lines; the CF is the ratio of their slopes. (b) The intensities of RI_T multiplied by the CF should be on the
+  line of RI_R. (c) Q_HI at each laser power, 1 is full agreement; the dashed line is 0.9.
+twinning_spectra: >-
+  RI_R (solid) and RI_T (dashed), one colour for each laser power, (a) before and (b) after multiplying RI_T by the
+  CF. Lower row: the marked range enlarged. After the CF the dashed lines should be on the solid lines of the same colour.
+twinning_baseline: >-
+  RI_R (solid) and RI_T (dashed), one colour for each laser power, (a) before and (b) after the baseline removal.
+  A baseline that remains is counted in the areas of Q_HI.
+twinning_sample: >-
+  Another sample, corrected with the same CF: RI_R (solid) and RI_T (dashed), (a) before and (b) after. It shows whether the
+  CF is valid for more than the sample it was made with.

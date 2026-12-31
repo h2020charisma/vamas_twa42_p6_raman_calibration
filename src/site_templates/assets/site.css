@@ -39,6 +39,8 @@ h2 .state { font-size: .85rem; font-weight: 400; margin-left: .5rem; }
 figure { margin: 1rem 0 1.6rem; }
 figure img { max-width: 100%; height: auto; max-height: 90vh; }
 figure.tall img { max-height: 135vh; }  /* three rows, each as large as in a figure with two */
-figcaption { color: var(--muted); font-size: 13.5px; }
+figure.full img { max-height: none; }
+figcaption { max-width: 75rem; color: var(--muted); font-size: 14px; }
+figcaption strong { color: var(--text); }
 details { margin: .7rem 0; } summary { cursor: pointer; }
 @media print { form, header nav { display: none; } }

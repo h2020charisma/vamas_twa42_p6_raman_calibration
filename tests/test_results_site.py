@@ -104,7 +104,8 @@ def upstream(tmp_path, fig):
         "calibration_verify_*": {f"calibration_verify_{m}": {"nb": file(f"v{m}.html", CDN), "figures": figures(
             f"v{m}", ("samples", {**op, "key": key}), ("similarity", {"sample": "PST"}),
             *([("similarity", {"sample": "CAL"})] if m == "x" else []), mode=m)} for m in ("x", "xy")},
-        "calibration_analysis": {"nb": file("a.html"), "matched_peaks": file("m.csv"), "figures": figures("f4")},
+        "calibration_analysis": {"nb": file("a.html"), "matched_peaks": file("m.csv"),
+                                 "figures": figures("f4", ("peak_errors", {"sample": "Ne"}))},
         "resolution_compare": {"nb": file("rc.html"), "summary": file("s.csv"), "envelope": file("e.csv"),
                                "figures": figures("f5", ("resolution_curves", {"laser_wl": 785}))},
         "participants_status": {"nb": file("st.html"), "data": str(run / "status.xlsx")},
@@ -127,13 +128,26 @@ def test_site_is_complete_and_self_contained(tmp_path, upstream):
     assert "a &lt; b" in (site / "instruments" / "P6_0402.html").read_text(encoding="utf-8")
     index = (site / "index.html").read_text(encoding="utf-8")
     assert index.index("P6_0402.html") < index.index("P6_0701.html")
+    assert all(f'<a href="{link}">{name}</a>' in index for name, link in site_builder.REPOSITORIES.items())
     # one similarity figure for each sample: original, x and xy; that of x only if there is no other
     comparison = (site / "comparison.html").read_text(encoding="utf-8")
     assert "similarity_PST_xy.png" in comparison and "similarity_PST_x.png" not in comparison
     assert "similarity_CAL_x.png" in comparison and comparison.count('class="tall"') == 2
     assert '<h3 class="sample">PST</h3>' in comparison and '<h3 class="sample">CAL</h3>' in comparison
+    assert '<h3 class="sample">Ne</h3>' in comparison and 'class="full"' in comparison
+    assert comparison.count("Go to top") == 4  # three samples and the resolution curves
     moved = site.rename(tmp_path / "elsewhere")
     assert site_builder.check_links(moved) == []
+
+
+def test_every_kind_of_figure_has_a_caption(tmp_path, upstream):
+    kinds = {k for found in site_builder.FIGURES.values() for k in found} | {k for k, _ in site_builder.COMPARISON}
+    twinned = {f"twinning_{k}" for k, _, *_ in site_builder.PAIR_FIGURES} | {"twinning_sample"}
+    assert set(site_builder.CAPTIONS) == kinds | twinned
+    site_builder.build(upstream, tmp_path / "site", "Study", "")
+    for page in ("comparison.html", "instruments/P6_0701.html"):
+        text = (tmp_path / "site" / page).read_text(encoding="utf-8")
+        assert text.count("<figure") == text.count("<figcaption>") > 0
 
 
 def test_site_replaces_itself_but_no_other_folder(tmp_path, upstream):
@@ -220,6 +234,11 @@ def test_twinning_site_and_its_link(tmp_path, twinning, upstream):
 
     assert site_builder.build(upstream, tmp_path / "site", "Study", "", tmp_path / "ts")["warnings"] == []
     assert 'href="twinning/index.html#P6_0701"' in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
+    # the copy leads back to the calibration, the twinning site alone has no such link
+    for page, link in (("index.html", "../index.html"), ("pairs/P6_0702__P6_0701_wl785_OP1_OP3.html", "../../index.html")):
+        back = f'<a href="{link}">Calibration results</a>'
+        assert back in (tmp_path / "site" / "twinning" / page).read_text(encoding="utf-8")
+        assert back not in (tmp_path / "ts" / page).read_text(encoding="utf-8")
     site_builder.build(upstream, tmp_path / "site", "Study", "", tmp_path / "missing")
     assert "twinning/index.html" not in (tmp_path / "site" / "index.html").read_text(encoding="utf-8")
 

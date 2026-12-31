@@ -13,14 +13,20 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pandas as pd
+import yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from markupsafe import Markup
 
 from figure_files import read_index
 from utils import without_local_paths
 
 TEMPLATES = Path(__file__).parent / "site_templates"
+CAPTIONS = yaml.safe_load((TEMPLATES / "captions.yaml").read_text(encoding="utf-8"))  # text of a figure by its kind
 NAV = [("Instruments", "index.html"), ("Comparison", "comparison.html"), ("Reports and files", "reports.html")]
+BACK = Markup("<!-- calibration results -->")  # in the twinning pages, `build` puts the link to its own site here
 MARKER = "site.txt"  # a folder without it was not made here and is not emptied
+REPOSITORIES = {"pipeline": "https://github.com/h2020charisma/vamas_twa42_p6_raman_calibration",
+                "ramanchada2": "https://github.com/h2020charisma/ramanchada2"}
 STATUS_ID = ["Participant", "Laser, nm", "Optical path"]
 
 # reports of a participant: task, file name in the site, name shown
@@ -112,7 +118,7 @@ def check_links(folder):
 
 
 class Site:
-    def __init__(self, upstream, folder, title, context, nav=NAV, roots=()):
+    def __init__(self, upstream, folder, title, context, nav=NAV, roots=(), back=""):
         code = Path(__file__).parent
         self.roots = [*roots, code]
         for root in filter(None, roots):  # some reports show the path from the folder of the code
@@ -122,7 +128,7 @@ class Site:
         self.env = Environment(loader=FileSystemLoader(TEMPLATES), autoescape=True, undefined=StrictUndefined,
                                trim_blocks=True, lstrip_blocks=True)
         self.env.filters["clean"] = clean
-        self.common = {"title": title, "nav": nav, "context": context, "versions": versions(),
+        self.common = {"title": title, "nav": nav, "context": context, "versions": versions(), "repositories": REPOSITORIES, "back": back,
                        "date": f"{datetime.now():%Y-%m-%d %H:%M}"}
 
     def prepare(self):
@@ -230,7 +236,8 @@ class Site:
                 caption = r["title"]
                 if kind == "intensity":
                     caption += f", {r['certificate']}: " + ("used" if r["certificate"] in used else "measured, not used")
-                sections[heading].append({"path": r["path"], "caption": caption, "folded": kind in FOLDED})
+                sections[heading].append({"path": r["path"], "caption": caption, "text": CAPTIONS[kind],
+                                          "folded": kind in FOLDED})
         return {heading: found for heading, found in sections.items() if found}
 
     def downloads(self, key, laser, optical_path):
@@ -261,8 +268,9 @@ class Site:
             rows = rows.to_dict("records")
             if rows:
                 sections.append({"id": kind, "heading": heading, "figures": [
-                    {"path": r["path"], "folded": kind in ("heatmap", "spectra"), "tall": kind == "similarity",
-                     "heading": clean(r["sample"]) if kind == "similarity" else "",
+                    {"path": r["path"], "text": CAPTIONS[kind], "folded": kind in ("heatmap", "spectra"),
+                     "size": {"similarity": "tall", "peak_errors": "full"}.get(kind, ""),
+                     "heading": "" if kind in ("heatmap", "spectra") else clean(r["sample"]),
                      "caption": ", ".join(p for p in (clean(r["sample"]), r["title"],
                                                       "" if pd.isna(r["laser_wl"]) else f"{r['laser_wl']:.0f} nm") if p)}
                     for r in rows]})
@@ -308,7 +316,12 @@ def build(upstream, folder, title, context, twinning=None, roots=()):
     verified = pd.concat([site.figures(products, "figures/comparison")
                           for products in upstream["calibration_verify_*"].values()], ignore_index=True)
     if has_twinning:
-        shutil.copytree(twinning, site.folder / "twinning")
+        copied = site.folder / "twinning"
+        shutil.copytree(twinning, copied)
+        for page in [copied / "index.html", *(copied / "pairs").glob("*.html")]:
+            link = "../" * len(page.relative_to(site.folder).parts[:-1]) + "index.html"
+            text = page.read_text(encoding="utf-8").replace(BACK, f'<a href="{link}">Calibration results</a> ')
+            page.write_text(text, encoding="utf-8")
     status = tables["Status"]
     keys = sorted(status["Participant"].unique(), key=number_of)
     for key in keys:
@@ -355,7 +368,8 @@ def pair_mode(site, row, mode, products, sheets):
             name = f"{stem_of(row)}_{kind}.png"
             path = site.copy(Path(str(products["plots"])) / name, f"figures/{mode}/{name}")
             if path:
-                figures.append({"path": path, "caption": caption, "folded": False})
+                figures.append({"path": path, "caption": caption, "folded": False,
+                                "text": CAPTIONS.get(f"twinning_{kind}", CAPTIONS["twinning_sample"])})
         for heading, table in (("Q_HI at each laser power", mine("qhi_by_power")), ("Other samples", samples)):
             if len(table):
                 tables.append((heading, table.drop(columns=PAIR)))
@@ -367,7 +381,7 @@ def build_twinning(upstream, folder, title, context, roots=()):
 
     upstream: None if there is no twinning, then the folder stays empty and `build` does not link it.
     """
-    site = Site(upstream, folder, title, context, nav=[("Pairs", "index.html")], roots=roots)
+    site = Site(upstream, folder, title, context, nav=[("Pairs", "index.html")], roots=roots, back=BACK)
     site.prepare()
     if upstream is None:
         (site.folder / MARKER).unlink()

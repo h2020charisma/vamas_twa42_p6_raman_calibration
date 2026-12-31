@@ -10,12 +10,12 @@
 <body>
 <header>
 <a class="home" href="{{ root }}index.html">{{ title }}</a>
-<nav>{% for name, path in nav %}<a href="{{ root }}{{ path }}">{{ name }}</a> {% endfor %}</nav>
+<nav>{{ back }}{% for name, path in nav %}<a href="{{ root }}{{ path }}">{{ name }}</a> {% endfor %}</nav>
 </header>
 <main>
 {% block content %}{% endblock %}
 </main>
-<footer>{{ date }}. {{ context }}.{% for name, value in versions.items() %} {{ name }} {{ value }}{{ "." if loop.last else "," }}{% endfor %}</footer>
+<footer>{{ date }}. {{ context }}.{% for name, value in versions.items() %} <a href="{{ repositories[name] }}">{{ name }}</a> {{ value }}{{ "." if loop.last else "," }}{% endfor %}</footer>
 <script src="{{ root }}assets/site.js"></script>
 </body>
 </html>

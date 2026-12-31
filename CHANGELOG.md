@@ -21,6 +21,10 @@ calibration settings, and a shared publication-style figure setup.
 - `calibration_verify_xy` shows the similarity of the spectra for all three stages: original, x-calibrated
   and with both corrections. The site shows only this figure, not that of `calibration_verify_x`, in full size and
   under a heading with the sample.
+- The footer of the sites links the GitHub repositories of the pipeline and of ramanchada2. The twinning
+  pages link back to the calibration results. On the comparison page each sample has a heading and a link to the
+  top, and the peak errors are shown in full width.
+- Each figure of the sites has a caption that explains it; the texts are in `site_templates/captions.yaml`.
 - `release.py` copies only the site, to `release_folder/site`; other files there are not touched.
 - The reports in the sites have no full local paths, only paths relative to the data and results folders.
 - `spectraframe_load.xlsx` and `overview.xlsx` have the file names relative to `config_root`; the `.h5` files keep the full paths.

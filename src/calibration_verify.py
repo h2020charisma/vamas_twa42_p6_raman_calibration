@@ -208,7 +208,9 @@ for key in upstream["spectracal_*"].keys():
                 else:
                     _spectra = [spe, spe_calibrated]
                     _stages = ["1.original","2.x-clbr"]
-                _refs = get_reference_peaks(tag)
+                # matched only for xy, which has the original and the x-calibrated stage as well; the later
+                # tasks read the peaks of xy, and fitting them takes more than an hour
+                _refs = get_reference_peaks(tag) if mode == "xy" else None
                 if _refs is not None:       
                     logger.debug(f"{entry} {laser_wl} {optical_path} match_peaks4analysis {tag}")             
                     # prominence_coeff (noise of each spectrum) and max_distance come from the config
@@ -270,8 +272,9 @@ _MATCHED_PEAKS_COLUMNS = ["spe", "reference", "distances", "inlier_mask", "match
  ).to_csv(product["matched_peaks"], index=False)
 
 if not _has_distances:
-    logger.warning("matched_peaks is missing or has no 'distances' column; "
-                   "skipping the matched peak distances summary")
+    if mode == "xy":
+        logger.warning("matched_peaks is missing or has no 'distances' column; "
+                       "skipping the matched peak distances summary")
 else:
     toc_heading("Matched sample peak distances: calibration effect summary", "h2")
     toc_heading("Robust statistics per stage: |distance| pairs above 20 cm⁻¹ are matching artifacts "

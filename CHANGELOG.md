@@ -85,6 +85,8 @@ calibration settings, and a shared publication-style figure setup.
   `figure_sample` in the configuration selects another sample and the enlarged range.
 - **Comparison of the lasers** in the `calibration_verify` report for `xy`: polystyrene, paracetamol and
   calcite measured at 532 and 785 nm, before and after the intensity correction, with tables of band areas.
+- `calibration_verify` matches the sample peaks only for `xy`; for `x` it repeated them for more than an
+  hour. `matched_peaks_samples.csv` of `x` has only the header, no other task reads it.
 - `calibration_verify` finds the reference bands of polystyrene and calcite by `pst_tag` and `calcite_tag` of
   `env.yaml`; with other tags than `PST` and `CAL` these samples were left out of the peak matching.
 - The bands of polystyrene and calcite in `status_utils` come from ramanchada2. The calcite band at

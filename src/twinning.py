@@ -141,7 +141,8 @@ def plot_pair(cmp, stem):
                 f"{', '.join(f'{name} {value}' for name, value in cmp.baseline.items())}. "
                 "A baseline that remains is counted in the areas of Q_HI.")
     show_figure(plot_harmonization(reference, twinned, cmp.correction_factor), f"{stem}_spectra.png",
-                "Spectra before and after applying the CF (as CWA 18134 Figure 8 a, b); lower row: the marked range.")
+                "Spectra before and after applying the CF (as CWA 18134 Figure 8 a, b); lower row: the marked range "
+                "for the highest laser power only.")
     show_figure(cmp.plot()[0].figure, f"{stem}_evaluation.png",
                 "Laser power regression lines (as CWA 18134 Figure 8 c) and verification (section 6.5): "
                 "intensities of RI_T multiplied by the CF on the line of RI_R, and Q_HI.")

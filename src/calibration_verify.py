@@ -50,16 +50,13 @@ warnings.filterwarnings('ignore')
 
 
 SI_CM1 = {520.45: 1}  # CWA 18133 Table 6
-# PST bands used for the verification: the ramanchada2 list without the 3054 cm-1 band,
-# which lies outside the measured range of most instruments
-PST_CM1 = {cm1: weight for cm1, weight in rc2const.PST_RS_dict.items() if cm1 != 3054.3}
 
 
 def get_reference_peaks(tag):
     """Reference bands (cm-1: weight) of a sample tag, None for other samples."""
     if tag in silicon:
         return SI_CM1
-    return {pst_tag: PST_CM1, calcite_tag: rc2const.calcite_cwa_dict}.get(tag, None)
+    return {pst_tag: rc2const.PST_RS_dict, calcite_tag: rc2const.calcite_cwa_dict}.get(tag, None)
 
 def get_profile(tag, entry):
     return get_config_si_profile(_config, entry) if tag in silicon else "Gaussian"

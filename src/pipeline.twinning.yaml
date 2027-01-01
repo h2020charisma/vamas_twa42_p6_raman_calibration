@@ -1,70 +1,32 @@
 # CWA 18134 twinning protocol pipeline (see docs/cwa18134_summary.md).
-# Uses the load, x- and y-calibration tasks of pipeline.yaml. Ploomber numbers grid
-# products by their position in the key list: with the same dataset_key and
-# calibration_key as in env.yaml the products of pipeline.yaml are used here too.
+# Run pipeline.yaml first: this pipeline reads its loaded spectra and its x- and y-calibration, and
+# never calculates or writes them. Settings in env.twinning.yaml, participants of the calibration in env.yaml.
 # Run (from src/): uv run ploomber build -e pipeline.twinning.yaml
-# or, if the calibration is done already, only the twinning (the same for twinning_x):
-#   uv run ploomber build -e pipeline.twinning.yaml --partially twinning_xy --skip-upstream
 meta:
     extract_upstream: False
 
 tasks:
 
-  - source: spectraframe_load.py
-    name: "spectraframe_[[key]]"
-    upstream: []
+  # finds the products of pipeline.yaml for the twinning; stops if some are missing
+  - source: twinning_inputs.py
+    name: "calibration_products"
     product:
-      nb: "{{config_output}}/[[key]]/spectraframe_load.{{report_format}}"
-      h5: "{{config_output}}/[[key]]/spectraframe_load.h5"
-      xlsx: "{{config_output}}/[[key]]/spectraframe_load.xlsx"
+      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/calibration_products.html"
+      products: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/calibration_products.json"
     params:
-      neon_tag: "{{ne_tag}}"
-      config_templates: "{{config_templates}}"
-      config_root: "{{config_root}}"
-    grid:
-      key: "{{dataset_key}}"
-
-
-  - source: spectraframe_calibrate.py
-    name: "spectracal_[[key]]"
-    product:
-      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracal.{{report_format}}"
-      calmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/calmodels"
-      matched_peaks: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/matched_peaks.csv"
-      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_xcal"
-    upstream: "spectraframe_*"
-    params:
-      config_templates: "{{config_templates}}"
-      config_root: "{{config_root}}"
-      neon_tag: "{{ne_tag}}"
-      si_tag: "{{si_tag}}"
-      pst_tag: "{{pst_tag}}"
-      apap_tag: "{{apap_tag}}"
-      calcite_tag: "{{calcite_tag}}"
-      fit_neon_peaks: "{{fit_ne_peaks}}"
-      match_mode: "{{match_mode}}"
-      interpolator: "{{interpolator}}"
-      test_offset: 0
-    grid:
-      key: "{{calibration_key}}"
-
-
-  # identical to pipeline.yaml except for the grid
-  - source: spectraframe_ycalibrate.py
-    name: "spectracaly_[[key]]"
-    product:
-      nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/spectracaly.{{report_format}}"
-      ycalmodels: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/ycalmodels"
-      figures: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/[[key]]/figures_ycal"
-    upstream: ["spectraframe_*", "spectracal_*"]
-    params:
-      config_templates: "{{config_templates}}"
-      config_root: "{{config_root}}"
-      pst_tag: "{{pst_tag}}"
-      apap_tag: "{{apap_tag}}"
-      calcite_tag: "{{calcite_tag}}"
-    grid:
-      key: "{{calibration_key}}"
+      # settings that select the calibration
+      settings:
+        config_output: "{{config_output}}"
+        fit_ne_peaks: "{{fit_ne_peaks}}"
+        match_mode: "{{match_mode}}"
+        interpolator: "{{interpolator}}"
+      reference_key: "{{twinning_reference_key}}"
+      twinned_keys: "{{twinning_keys}}"
+      # Ploomber does not see a new calibration made by the other pipeline: this changes every time,
+      # so the task always runs, and the twinning after it
+      started: "{{now}}"
+    nbconvert_export_kwargs:
+      exclude_input: True
 
 
   # CWA 18134: per (twinned key, laser_wl, optical path) vs the configured
@@ -75,7 +37,7 @@ tasks:
   # the calibration, so they are in the folder of its settings.
   - source: twinning.py
     name: "twinning_[[mode]]"
-    upstream: ["spectraframe_*", "spectracal_*", "spectracaly_*"]
+    upstream: ["calibration_products"]
     product:
       nb: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/twinning.{{report_format}}"
       results: "{{config_output}}/processed_{{fit_ne_peaks}}_{{match_mode}}_{{interpolator}}/twinning/[[mode]]/twinning_results.csv"

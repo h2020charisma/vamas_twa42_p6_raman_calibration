@@ -31,7 +31,8 @@ else:
 
 stop = []
 for pipeline, tasks, patterns in (("pipeline.yaml", calibration, release_inputs.CALIBRATION),
-                                  ("pipeline.twinning.yaml", twinning, release_inputs.TWINNING)):
+                                  ("pipeline.twinning.yaml", twinning and release_inputs.with_calibration(twinning, calibration),
+                                   release_inputs.TWINNING)):
     if tasks is None:
         continue
     missing, old = release_inputs.check(tasks, patterns)

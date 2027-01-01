@@ -32,8 +32,8 @@ calibration settings, and a shared publication-style figure setup.
 - The error of each reference peak is one table of colours, instruments by reference peaks, instead of one
   small plot per peak with its own scale.
 - **Twinning (CWA 18134)**
-  - `pipeline.twinning.yaml` with the stages load, x-calibration, y-calibration and `twinning`
-    (grid `xy`, `x`), implemented in `twinning.py` and `twinning_utils.py`
+  - `pipeline.twinning.yaml` with `twinning` (grid `xy`, `x`), which reads the spectra and the calibration
+    made by `pipeline.yaml` (run it first) and never calculates or writes them; implemented in `twinning.py` and `twinning_utils.py`
     (correction factor and Q_HI per reference/twinned pair).
   - Separate configuration in `env.twinning.example.yaml`, kept apart from `env.yaml`.
   - Twinning of instruments measured at different laser powers, also with the laser power in %.

@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 sys.path[:0] = [str(SRC), str(ROOT / "tests")]
 
+import release_inputs  # noqa: E402
 import twinning_utils  # noqa: E402
 import utils  # noqa: E402
 from test_twinning import POWERS, TARGET_CF, make_frame  # noqa: E402
@@ -94,22 +95,26 @@ def run_stage(tmp_path, monkeypatch):
         (tmp_path / "config.json").write_text(json.dumps({"templates": {}}))
         out = tmp_path / "output" / "twinning"  # deliberately not created
         product = {name: str(out / filename) for name, filename in PRODUCTS.items()}
+        calibration = {
+            "spectraframe_*": {
+                "spectraframe_REF": _write_upstream(
+                    tmp_path, "REF", 1.0, POWERS, response=response),
+                "spectraframe_TWN": _write_upstream(
+                    tmp_path, "TWN", 1.0 / TARGET_CF, twin_powers, twin_wl, response),
+            },
+            "spectracal_*": {f"spectracal_{k}": {"calmodels": str(tmp_path)}
+                             for k in ("REF", "TWN")},
+            "spectracaly_*": {
+                f"spectracaly_{k}": _write_ycalmodel(tmp_path / f"ycal_{k}", k)
+                if ycalmodels else {"ycalmodels": str(tmp_path)}
+                for k in ("REF", "TWN")},
+        }
+        found = tmp_path / "calibration_products.json"
+        found.write_text(json.dumps({"calibration": {
+            name: {"products": paths} for tasks in calibration.values() for name, paths in tasks.items()}}))
         injected = {
             "product": product,
-            "upstream": {
-                "spectraframe_*": {
-                    "spectraframe_REF": _write_upstream(
-                        tmp_path, "REF", 1.0, POWERS, response=response),
-                    "spectraframe_TWN": _write_upstream(
-                        tmp_path, "TWN", 1.0 / TARGET_CF, twin_powers, twin_wl, response),
-                },
-                "spectracal_*": {f"spectracal_{k}": {"calmodels": str(tmp_path)}
-                                 for k in ("REF", "TWN")},
-                "spectracaly_*": {
-                    f"spectracaly_{k}": _write_ycalmodel(tmp_path / f"ycal_{k}", k)
-                    if ycalmodels else {"ycalmodels": str(tmp_path)}
-                    for k in ("REF", "TWN")},
-            },
+            "upstream": {"calibration_products": {"products": str(found)}},
             "config_templates": "config.json",
             "config_root": str(tmp_path),
             "reference_key": "REF",
@@ -222,7 +227,8 @@ def test_figures_do_not_warn(run_stage, tmp_path):
 
 
 def test_results_are_in_the_folder_of_the_calibration_settings():
-    tasks = {t["name"]: t for t in yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["tasks"]}
+    tasks = {t["name"]: t for path in (PIPELINE, SRC / "pipeline.yaml")
+             for t in yaml.safe_load(path.read_text(encoding="utf-8"))["tasks"] if "name" in t}
     calibration = tasks["spectracal_[[key]]"]["product"]["calmodels"].split("/[[key]]")[0]
     for path in tasks["twinning_[[mode]]"]["product"].values():
         assert path.startswith(f"{calibration}/twinning/[[mode]]/")
@@ -354,32 +360,69 @@ def _placeholders(node):
 def test_example_env_defines_every_pipeline_placeholder():
     spec = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))
     env = yaml.safe_load(ENV_EXAMPLE.read_text(encoding="utf-8"))
-    assert _placeholders(spec) - set(env) == set()
+    assert _placeholders(spec) - set(env) == {"now"}  # given by Ploomber
     assert set(env) - _placeholders(spec) == set(), "example env has unused settings"
     assert set(env["twinning_reference_key"]) <= set(env["twinning_keys"])
-    assert set(env["twinning_keys"]) <= set(env["calibration_key"]) <= set(env["dataset_key"])
 
 
 def test_twinning_task_wiring_matches_the_stage():
     tasks = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["tasks"]
     task = next(t for t in tasks if t["name"] == "twinning_[[mode]]")
-    assert set(task["upstream"]) == {"spectraframe_*", "spectracal_*", "spectracaly_*"}
+    assert task["upstream"] == ["calibration_products"]
     assert set(task["grid"]["mode"]) == {"x", "xy"}
     assert all("[[mode]]" in path for path in task["product"].values())
     assert set(task["product"]) == set(PRODUCTS)
 
 
-def test_shared_tasks_match_the_main_pipeline():
-    """Twinning must use the same calibration as the main pipeline."""
+def test_twinning_pipeline_has_no_calibration_tasks():
+    """It reads the results of pipeline.yaml; no task or product of it may be one of pipeline.yaml."""
     def tasks(path):
-        return {t.get("name"): t for t in
-                yaml.safe_load(path.read_text(encoding="utf-8"))["tasks"]}
+        return yaml.safe_load(path.read_text(encoding="utf-8"))["tasks"]
 
     main, twin = tasks(SRC / "pipeline.yaml"), tasks(PIPELINE)
-    for name in ("spectraframe_[[key]]", "spectracal_[[key]]", "spectracaly_[[key]]"):
-        assert twin[name]["product"] == main[name]["product"], name
-        assert twin[name]["params"] == main[name]["params"], name
-        assert twin[name]["grid"] == main[name]["grid"], name  # the products are numbered by the grid
+    assert [t["source"] for t in twin] == ["twinning_inputs.py", "twinning.py"]
+    products = [{path for t in found for path in t["product"].values()} for found in (main, twin)]
+    assert not products[0] & products[1]
+
+
+def test_calibration_is_found_or_the_twinning_stops(tmp_path, monkeypatch):
+    """twinning_inputs.py with the real pipeline.yaml."""
+    monkeypatch.setattr(release_inputs, "read_pipeline", _read_main_pipeline(tmp_path, release_inputs.read_pipeline))
+    monkeypatch.chdir(SRC)
+    out = tmp_path / "twinning"
+    out.mkdir()
+    product = {"nb": str(out / "c.html"), "products": str(out / "c.json")}
+
+    def run(twinned):
+        head, body = (SRC / "twinning_inputs.py").read_text(encoding="utf-8").split("\n# -\n", 1)
+        exec(compile(f"{head}\nglobals().update(_injected)\n{body}", "twinning_inputs.py", "exec"), {
+            "__name__": "twinning_inputs", "_injected": {
+                "product": product, "reference_key": ["A"], "twinned_keys": twinned, "settings": {
+                    "config_output": str(tmp_path), "fit_ne_peaks": True, "match_mode": "m", "interpolator": "i"}}})
+
+    with pytest.raises(RuntimeError, match="run pipeline.yaml first"):
+        run(["A", "B"])
+    assert not Path(product["products"]).exists()
+    tasks = release_inputs.read_pipeline("pipeline.yaml", "env.yaml", {"config_output": str(tmp_path), "fit_ne_peaks": True,
+                                                                     "match_mode": "m", "interpolator": "i"})
+    for name in release_inputs.calibration_of(tasks, ["A", "B"]):
+        for path in tasks[name]["products"].values():
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text("x")
+    run(["A", "B"])  # C is not calibrated, and not needed
+    found = release_inputs.load(product["products"], "calibration", release_inputs.USED_BY_TWINNING)
+    assert set(found["spectracal_*"]) == {"spectracal_A", "spectracal_B"}
+    assert Path(found["spectracaly_*"]["spectracaly_B"]["ycalmodels"]).is_relative_to(tmp_path / "processed_True_m_i" / "B")
+    with pytest.raises(ValueError, match="spectraframe_D.*env.yaml"):
+        run(["A", "D"])
+
+
+def _read_main_pipeline(folder, read):
+    """read_pipeline with an env.yaml of three participants."""
+    env = yaml.safe_load((SRC / "env_example.yaml").read_text(encoding="utf-8"))
+    env.update(config_output=str(folder), dataset_key=["A", "B", "C"], calibration_key=["C", "A", "B"])
+    (folder / "env.yaml").write_text(yaml.safe_dump(env), encoding="utf-8")
+    return lambda pipeline, _, settings: read(pipeline, folder / "env.yaml", settings)
 
 
 def test_ploomber_finds_the_documented_env_file(tmp_path, monkeypatch):

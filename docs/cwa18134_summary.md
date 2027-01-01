@@ -91,9 +91,8 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
 `uv run ploomber build -e pipeline.twinning.yaml`; env keys in
 `src/env.twinning.example.yaml`):
 
-- The pipeline runs the standard `spectraframe_load.py`,
-  `spectraframe_calibrate.py` and `spectraframe_ycalibrate.py` tasks (or uses their
-  products from `pipeline.yaml`), then one `twinning` task per mode (`src/twinning.py`, helpers in
+- The pipeline reads the loaded spectra and the x- and y-calibration made by
+  `pipeline.yaml` (run it first; `src/twinning_inputs.py` finds them), then one `twinning` task per mode (`src/twinning.py`, helpers in
   `src/twinning_utils.py`) wraps ramanchada2's `TwinningComponent`
   (`twinning_utils.twinning_component` has the settings).
 - Per configured reference participant (`twinning_reference_key`) ×

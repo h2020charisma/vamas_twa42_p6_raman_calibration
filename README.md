@@ -172,18 +172,17 @@ twinning_keys:                       # participants to twin (MUST include the re
   - "P6_0701"
   - "P6_0601"
   - "P6_0702"
-dataset_key: [...]                   # as in env.yaml, to reuse its calibration
-calibration_key: [...]
 tips_sample_tag: "TiPS_Ti"
 twinning_samples: ["TiPS_PS", "PST", "S0N"]   # other samples to harmonize
 ```
 
 ```sh
 cd src
+# after pipeline.yaml
 uv run ploomber build -e pipeline.twinning.yaml
-# calibration already done by pipeline.yaml: only the twinning, mode xy or x
-uv run ploomber build -e pipeline.twinning.yaml --partially twinning_xy --skip-upstream
 ```
+
+It reads the loaded spectra and the calibration made by `pipeline.yaml` and never changes them, also not with `--force`; it stops with a message if they are missing. The participants have to be in `dataset_key` and `calibration_key` of `env.yaml`. The twinning is calculated again in every run.
 
 Outputs land under `twinning/xy/` and `twinning/x/` in the folder of the calibration settings, `config_output/processed_{fit_ne_peaks}_{match_mode}_{interpolator}/`: the report, `twinning_results` `.csv`/`.xlsx` (slopes, CF, Q_HI, PASS/FAIL/not_twinable/skipped/error + reasons), the figures and the harmonized spectra (`.h5`).
 

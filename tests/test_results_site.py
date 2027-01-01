@@ -294,7 +294,7 @@ def test_products_are_read_from_the_pipeline(tmp_path, monkeypatch):
     assert set(inputs) == {"twinning_xy", "twinning_x"}
     path = Path(inputs["twinning_xy"]["results_xlsx"])
     assert path.is_relative_to(tmp_path / "processed_False_m_i") and path.stem.startswith("twinning_results")
-    assert any(u.startswith("spectracaly_") for u in tasks["twinning_xy"]["upstream"])
+    assert tasks["twinning_xy"]["upstream"] == ["calibration_products"]
     with pytest.raises(ValueError, match="config_output"):
         release_inputs.read_pipeline("pipeline.twinning.yaml", tmp_path / "env.yaml", {**settings, "config_output": "other"})
 
@@ -310,6 +310,23 @@ def test_missing_and_old_products_are_found(tmp_path):
     assert release_inputs.check(tasks, patterns) == ([], [])
     tasks["spectracal_A"] = task("a", 1, figures=str(tmp_path / "lost"))
     assert release_inputs.check(tasks, patterns) == (["figures of spectracal_A"], ["twinning_xy is older than spectracal_A"])
+
+
+def test_twinning_older_than_the_calibration_is_found(tmp_path):
+    """The two are in different pipelines."""
+    def task(name, age, *upstream):
+        (tmp_path / name).write_text("x")
+        os.utime(tmp_path / name, (1e9 - age, 1e9 - age))
+        return {"products": {"nb": str(tmp_path / name)}, "upstream": list(upstream)}
+
+    twinning = {"calibration_products": task("c", 6), "twinning_xy": task("t", 5, "calibration_products")}
+    calibration = {"spectracal_A": task("a", 10), "slides": task("s", 1)}
+    found = release_inputs.with_calibration(twinning, calibration)
+    assert release_inputs.check(found, release_inputs.TWINNING) == ([], [])
+    calibration["spectracal_A"] = task("a", 2)
+    found = release_inputs.with_calibration(twinning, calibration)
+    assert release_inputs.check(found, release_inputs.TWINNING) == ([], ["twinning_xy is older than spectracal_A"])
+    assert twinning["twinning_xy"]["upstream"] == ["calibration_products"]
 
 
 def test_site_without_twinning(tmp_path, upstream):

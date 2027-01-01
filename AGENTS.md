@@ -47,7 +47,7 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
 
 - `src/pipeline.yaml` — the Ploomber DAG (source of truth for task wiring, products, params).
   `src/pipeline.demo.yaml` is the reduced demo variant; `src/pipeline.twinning.yaml` is the
-  CWA 18134 twinning variant (load, x-cal, y-cal, then `twinning` with grid: `xy`, `x`).
+  CWA 18134 twinning (`twinning` with grid: `xy`, `x`), run after `pipeline.yaml`, whose calibration it only reads.
   `src/pipeline.release.yaml`, run after both, makes the site of all results and copies it to the
   release folder (`release_enable`).
 - `src/env.yaml` / `src/env_example.yaml` — pipeline config: participant keys, tags, paths, options.

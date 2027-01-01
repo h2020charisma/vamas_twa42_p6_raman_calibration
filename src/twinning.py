@@ -26,6 +26,7 @@ from ramanchada2.protocols.spectraframe import SpectraFrame
 from ramanchada2.protocols.twinning import NotTwinable
 from ramanchada2.protocols.twinning_figures import plot_baseline, plot_harmonization
 
+import release_inputs
 from twinning_utils import (CWA_MIN_POWERS, RELATIVE_POWER, SAMPLE_NAMES, STATUS_OK, SUBTRACTED, pair_table,
                             prepare_key_groups, result_fields, twinning_component)
 from utils import init_logging, load_config, toc_collapsible, toc_heading
@@ -63,6 +64,8 @@ validation_powers = validation_powers or []
 boundaries = tuple(boundaries)
 
 _config = load_config(os.path.join(config_root, config_templates))
+# loaded spectra and calibration made by pipeline.yaml
+calibration = release_inputs.load(upstream["calibration_products"]["products"], "calibration", release_inputs.USED_BY_TWINNING)
 
 RESULT_COLUMNS = [
     "mode", "reference_key", "twinned_key", "laser_wl", "optical_path_ref", "optical_path_twin",
@@ -85,11 +88,11 @@ sample_rows, sample_frames = [], []
 
 def key_paths(key):
     """h5, calmodels and (mode "xy") ycalmodels paths of one participant."""
-    h5 = upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"]
-    calmodels = upstream["spectracal_*"][f"spectracal_{key}"]["calmodels"]
+    h5 = calibration["spectraframe_*"][f"spectraframe_{key}"]["h5"]
+    calmodels = calibration["spectracal_*"][f"spectracal_{key}"]["calmodels"]
     ycalmodels = None
     if mode == "xy":
-        ycalmodels = upstream["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]
+        ycalmodels = calibration["spectracaly_*"][f"spectracaly_{key}"]["ycalmodels"]
     return h5, calmodels, ycalmodels
 
 

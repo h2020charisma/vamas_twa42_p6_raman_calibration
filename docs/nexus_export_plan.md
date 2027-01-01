@@ -1,6 +1,16 @@
 # NeXus export from the pipeline — the calibration workflow as a first-class record
 
-Status: planned. Drafted 2026-08-05.
+Status (2027-01-01): **phase 1 is implemented, phases 2 and 3 are not.** Drafted 2026-08-05; the text below is the
+plan as it was written, and its line numbers and its description of "today" refer to the code of that date.
+
+| Part | Status |
+|---|---|
+| 1b ramanchada2: `export_nexus_calibration` in `protocols/calibration/serialization.py` | done, writes the file itself |
+| 1c pipeline: `spectranexus_[[key]]` (`src/spectraframe_nexus.py`, `src/nexus_export.py`), one `.nxs` for each optical path with the x- and y-calibration, and `nexus_manifest.csv` | done |
+| 1d release of the files | replaced: the release copies the results site (`pipeline.release.yaml`), which has the calibration files |
+| Tests of phase 1 (`tests/test_nexus_stage.py`, `tests/test_pipeline_yaml.py`, `tests/protocols/test_nexus_export.py` in ramanchada2) | done |
+| Phase 2: sample spectra (original, x-, y-calibrated) as NeXus | open |
+| Phase 3: validation against NXraman, resolution curves in the file | open |
 
 ## Context
 
@@ -340,7 +350,7 @@ testpaths = ["tests"]
 1. pyambit: `poetry run pytest tests/pyambit` after regeneration.
 2. ramanchada2: `pytest tests/protocols/test_nexus_export.py`.
 3. This repo: `uv sync` (picks up the local pyambit), then `uv run pytest` from the repo root.
-4. `cd src && uv run ploomber build --partially spectranexus_P6_0301` — one key, the fastest real check.
+4. `cd src && uv run ploomber build --partially spectranexus_<key>` — one key, the fastest real check.
 5. Confirm reconstructability end to end from the file alone:
 
    ```python

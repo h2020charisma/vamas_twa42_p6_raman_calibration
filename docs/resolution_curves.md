@@ -52,7 +52,8 @@ results to CSV, and plots them — it does not reimplement any of the math.
 
 - [`src/spectraframe_resolution.py`](../src/spectraframe_resolution.py) —
   per-key task that calls `resolution_from_calibration` and writes
-  `resolution_peaks-*.csv`, `resolution_curves-*.csv`, `resolution_summary-*.csv`.
+  `resolution_peaks-*.csv`, `resolution_curves-*.csv`, `resolution_summary-*.csv` and the
+  figures (`figures_resolution-*`), which the results site shows.
 - [`src/resolution_compare.py`](../src/resolution_compare.py) — cross-instrument
   overlay/comparison report built from those CSVs.
 

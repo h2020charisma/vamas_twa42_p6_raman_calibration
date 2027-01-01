@@ -129,6 +129,10 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   without a background the spectra are used as measured, with a note in the results: the
   baseline is removed anyway, but not the fixed pattern of the detector. If a participant
   gives averaged maps as `<tag>_avg`, these are used instead of the map files.
+- The verdict is PASS if the mean Q_HI is above 0.9, otherwise FAIL. The CWA calls values above 0.9 very good and
+  gives no limit below which a twinning is not acceptable: FAIL does not mean that the calibration is wrong.
+- `pipeline.release.yaml` makes the pages of all pairs (`twinning/site`, included in the results site). It stops
+  if the twinning is older than the calibration.
 - At least `twinning_min_powers` distinct power levels with calibrated-power-meter
   measured `laser_power_mW` (§5/§6.2) are needed. The CWA requires 5; pairs with fewer
   have a note. Everything else is reported as
@@ -144,3 +148,5 @@ Implemented as `src/pipeline.twinning.yaml` (run from `src/`:
   "order"` pairs the lowest with the lowest ... the highest with the highest measured mW;
   if one instrument has more powers, evenly spread ones are used. `"percent"` pairs only
   equal `laser_power_percent`. Missing percentages are calculated from the mW.
+
+Results in P6, the choices where the CWA is open and the limitations: [`twinning_summary.md`](twinning_summary.md).

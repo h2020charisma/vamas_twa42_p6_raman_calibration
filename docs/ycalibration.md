@@ -78,18 +78,17 @@ material (already x-calibrated — see [`docs/xcalibration.md`](xcalibration.md)
    (default) scales the measured y to unit max before fitting for numerical
    stability. If the fit fails or produces non-finite values, it falls back
    to `CustomPChipInterpolator` — a raw interpolation of the measured
-   points (the older, unfitted behavior). See
-   [`docs/flat_resolution_curves.md`](flat_resolution_curves.md)-adjacent
-   history: an earlier version pre-smoothed with Savitzky–Golay before this
-   analytic fit existed, which distorted amplitude and was dropped (see
-   git history of `spectraframe_ycalibrate.py`, "drop the savgol
-   pre-smoothing of the SRM").
+   points; the report and `intensity_standards.csv` then say `interpolation`.
+   The measured standard is not smoothed before the fit.
    With `model_method="log"` (`intensity_fit` in the configuration, see
    [`README_config.md`](../README_config.md)) a polynomial is fitted to the
    *logarithm* of the measured reference instead, weighted with the square
    root of the intensity and without points below 0.5 % of the maximum. The
    curve is always positive, so the factor has no pole where the signal is
-   weak; the noise there is still amplified.
+   weak; the noise there is still amplified, and additional light in the measured
+   standard still distorts the curve. In P6 it is set for one participant at 785 nm, whose
+   LED spectrum has an extra band at 1300–1900 cm⁻¹ and the curve fitted with the equation of
+   the certificate came close to zero near 2800 cm⁻¹.
 3. **Compute the per-wavelength intensity factor** (`safe_factor`): the
    ratio of the certificate's true response to the (denoised) measured
    response,

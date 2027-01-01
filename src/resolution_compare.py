@@ -18,16 +18,19 @@ import matplotlib.pyplot as plt
 import traceback
 import os.path
 from IPython.display import display, HTML
+from figure_files import FigureFiles
 from utils import toc_heading, init_logging
 
 # + tags=["parameters"]
 product = None
 upstream = None
 context = ""
+neon_tag = "Neon"
 # -
 
 
 logger = init_logging(Path(product["nb"]).parent, "resolution_compare.log")
+figures = FigureFiles(product.get("figures"))
 
 # fixed categorical palette (8 CVD-safe hues); hues are assigned to
 # instruments in stable (sorted) order so an instrument keeps its identity
@@ -47,7 +50,9 @@ def load_products(product_name):
     for task_name, products in upstream["spectrares_*"].items():
         path = str(products[product_name])
         if os.path.isfile(path):
-            frames.append(pd.read_csv(path))
+            frame = pd.read_csv(path)
+            if not frame.empty:  # empty if the calibration is skipped
+                frames.append(frame)
         else:
             logger.warning(f"{task_name}: missing product {path}")
     return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
@@ -93,7 +98,7 @@ def overlay(ax, curves_wl, ycol, styles, ylabel, title, fallback_col=None,
             ax.plot(sub["raman_shift"], sub[fallback_col], color=color, linewidth=1.2,
                     linestyle=":", label=f"{ent} ({fallback_col}, no usable calcite)")
         elif peaks_wl is not None and peak_ycol is not None:
-            pk = peaks_wl.loc[(peaks_wl["entity"] == ent) & (peaks_wl["sample"] == "Neon")]
+            pk = peaks_wl.loc[(peaks_wl["entity"] == ent) & (peaks_wl["sample"] == neon_tag)]
             if not pk.empty:
                 ax.scatter(pk["center"], pk[peak_ycol], color=color, s=14,
                            alpha=0.6, label=f"{ent} (points only, <{MIN_NEON_PEAKS} peaks)")
@@ -165,6 +170,7 @@ def plot_sres_bars(summary):
     ax.grid(axis="y", **GRID_KW)
     ax.tick_params(axis="x", rotation=45)
     plt.tight_layout()
+    figures.save(fig, "resolution_bars", "Spectral resolution of all instruments")
     plt.show()
     caption(
         "<b>Figure 1.</b> Spectral resolution (CWA 18133 §3.1.10) of each "
@@ -250,6 +256,7 @@ try:
             envelope.insert(0, "laser_wl", laser_wl)
             envelopes.append(envelope)
         plt.tight_layout()
+        figures.save(fig, "resolution_curves", "Spectral distribution and resolution curves", laser_wl=laser_wl)
         plt.show()
         caption(
             f"<b>Figure {laser_wl}.1.</b> Left: spectral distribution curve "
@@ -279,6 +286,7 @@ try:
         fig, ax3 = plt.subplots(figsize=(7.5, 4))
         overlay(ax3, curves_wl, "sped_sres", styles, "SpeD:SRes", "SpeD:SRes curves")
         plt.tight_layout()
+        figures.save(fig, "sped_sres", "Spectral distribution divided by the resolution", laser_wl=laser_wl)
         plt.show()
         caption(
             f"<b>Figure {laser_wl}.2.</b> SpeD:SRes = spectral distribution "

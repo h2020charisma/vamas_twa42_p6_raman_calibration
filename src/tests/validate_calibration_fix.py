@@ -18,9 +18,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import numpy as np
 from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
-from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 
 from calib_paths import processed_dir
+from utils import load_calmodel_file
 
 SI_REF_CM1 = 520.45
 
@@ -29,7 +29,7 @@ def diagnostics(pkl):
     laser = int(re.search(r"calmodel_(\d+)_", os.path.basename(pkl)).group(1))
     op = re.search(r"calmodel_\d+_(.+)\.pkl", os.path.basename(pkl))
     op = op.group(1) if op else "?"
-    m = CalibrationModel.from_file(pkl)
+    m = load_calmodel_file(pkl)
     neon, si = m.components[0], m.components[1]
     # poly/pchip/cubic expose fitted x in .x; scipy RBF (thin-plate spline) uses .y
     anchor_x = getattr(neon.model, "x", None)

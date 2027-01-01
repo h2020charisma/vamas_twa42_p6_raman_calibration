@@ -26,8 +26,10 @@ from ramanchada2.protocols.calibration.resolution import (
     resolution_from_calibration,
 )
 
-from utils import (get_config_findkw, get_config_units, init_logging,
-                   load_calibration_model, load_config, toc_heading)
+from figure_files import FigureFiles
+from plot_style import panel_figsize, legend_below, COLORS
+from utils import (average_spe, get_config_findkw, get_config_prominence_coeff, get_config_units, get_skip_reason,
+                   init_logging, load_calibration_model, load_config, toc_heading)
 
 # + tags=["parameters"]
 product = None
@@ -41,7 +43,8 @@ curve_fit_degree = 2
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent, f"spectrares_{key}.log")
+logger = init_logging(Path(product["nb"]).parent, f"spectrares_{key}.log", roots=[config_root])
+figures = FigureFiles(product.get("figures"), key=key)
 
 
 def select_spectrum(op_data, tag, prefer_hdr=False):
@@ -50,51 +53,48 @@ def select_spectrum(op_data, tag, prefer_hdr=False):
         if not matching_row.empty:
             logger.info(f"{tag}: using HDR merge")
             return matching_row["spectrum"].iloc[0]
-    matching_row = op_data.loc[op_data["sample"] == tag, "spectrum"]
-    return None if matching_row.empty else matching_row.iloc[0]
+    return average_spe(op_data, tag)
 
 
 def plot_group(entry_id, x_sped, sped, ne_peaks, pixel_res, spectral_res,
                sped_sres, calcite_peak, sres, uniform_grid=False,
-               sres_plausible=None):
-    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 4))
+               sres_plausible=None, laser_wl=None, optical_path=None):
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=panel_figsize(3, height=3.7), layout="constrained")
     fig.suptitle(entry_id)
 
-    ax1.plot(x_sped, sped, color="blue")
+    ax1.plot(x_sped, sped, color=COLORS["measured"])
     if uniform_grid:
         ax1.text(0.03, 0.95, "resampled export grid,\nnot detector pixels",
-                 transform=ax1.transAxes, va="top", fontsize=8, color="#a33327",
+                 transform=ax1.transAxes, va="top", fontsize=7, color="#a33327",
                  bbox=dict(boxstyle="round", facecolor="white", alpha=0.8))
-    ax1.set_xlabel("Raman shift/cm⁻¹")
-    ax1.set_ylabel("Spectral distribution/cm⁻¹ per pixel")
+    ax1.set_xlabel("Raman shift / cm⁻¹")
+    ax1.set_ylabel("Spectral distribution / cm⁻¹ per pixel")
     ax1.set_title("Spectral distribution curve")
-    ax1.grid()
 
-    ax2.scatter(ne_peaks["center"], ne_peaks["fwhm"], label="Ne peak FWHM", color="blue")
+    ax2.scatter(ne_peaks["center"], ne_peaks["fwhm"], label="Ne peak FWHM", color=COLORS["measured"], s=14)
     if np.isfinite(pixel_res).any():
-        ax2.plot(x_sped, pixel_res, color="orange", label="pixel resolution curve")
+        ax2.plot(x_sped, pixel_res, color=COLORS["calibrated"], label="pixel resolution curve")
     if np.isfinite(spectral_res).any():
-        ax2.plot(x_sped, spectral_res, color="green", linestyle="--",
+        ax2.plot(x_sped, spectral_res, color=COLORS["reference"], linestyle="--",
                  label="spectral resolution curve")
     if calcite_peak is not None:
         _sres_label = f"SRes (calcite, E2529) {sres:.2f} cm⁻¹"
         if sres_plausible is False:
             _sres_label += " — implausible, not applied"
-        ax2.scatter([calcite_peak["center"]], [sres], color="red", marker="x", s=80,
+        ax2.scatter([calcite_peak["center"]], [sres], color=COLORS["warn"], marker="x", s=40,
                     label=_sres_label)
-    ax2.set_xlabel("Raman shift/cm⁻¹")
-    ax2.set_ylabel("FWHM/cm⁻¹")
+    ax2.set_xlabel("Raman shift / cm⁻¹")
+    ax2.set_ylabel("FWHM / cm⁻¹")
     ax2.set_title("Pixel & spectral resolution curves")
-    ax2.grid()
-    ax2.legend()
+    legend_below(fig, [ax2], ncol=4, fontsize=8)
 
     if sped_sres is not None:
-        ax3.plot(x_sped, sped_sres, color="purple")
-    ax3.set_xlabel("Raman shift/cm⁻¹")
+        ax3.plot(x_sped, sped_sres, color=COLORS["measured"])
+    ax3.set_xlabel("Raman shift / cm⁻¹")
     ax3.set_ylabel("SpeD:SRes")
     ax3.set_title("SpeD:SRes curve")
-    ax3.grid()
-    plt.tight_layout()
+    figures.save(fig, "resolution", "Spectral distribution and resolution",
+                 laser_wl=laser_wl, optical_path=optical_path)
     plt.show()
     note = (
         "Narrow dips at a handful of regularly-spaced points in the spectral "
@@ -155,6 +155,7 @@ def main(df, calmodel_path, _config):
                 calcite_units=get_config_units(_config, key, tag=calcite_tag.lower()),
                 find_kw=dict(get_config_findkw(_config, key, "ne")),
                 calcite_find_kw=dict(get_config_findkw(_config, key, calcite_tag.lower())),
+                prominence_coeff=get_config_prominence_coeff(_config, key, "ne"),
                 curve_fit_degree=curve_fit_degree,
                 title=entry_id,
             )
@@ -184,7 +185,8 @@ def main(df, calmodel_path, _config):
         plot_group(entry_id, res.raman_shift, res.sped, res.neon_peaks,
                    res.pixel_res, res.spectral_res, res.sped_sres,
                    calcite_peak, res.spectral_resolution,
-                   uniform_grid=res.uniform_grid, sres_plausible=res.sres_plausible)
+                   uniform_grid=res.uniform_grid, sres_plausible=res.sres_plausible,
+                   laser_wl=laser_wl, optical_path=optical_path)
 
         cols = ["center", "fwhm", "fwhm_nm", "height"]
         if "fwhm_stderr" in res.neon_peaks.columns:
@@ -247,7 +249,16 @@ try:
     df = pd.read_hdf(upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"], key="templates_read")
     _config = load_config(os.path.join(config_root, config_templates))
     calmodel_path = upstream["spectracal_*"][f"spectracal_{key}"]["calmodels"]
-    df_peaks, df_curves, df_summary = main(df, calmodel_path, _config)
+    _skip = get_skip_reason(_config, key)
+    if _skip:
+        toc_heading(f"Not calibrated: {_skip}", "h2")
+        logger.warning(f"{key}: resolution skipped, {_skip}")
+        results = [pd.DataFrame()] * 3
+    else:
+        results = main(df, calmodel_path, _config)
+    # with column names even if there is nothing, so that the later tasks can read the files
+    df_peaks, df_curves, df_summary = (
+        pd.DataFrame(columns=["key", "laser_wl", "optical_path"]) if frame.empty else frame for frame in results)
     df_peaks.to_csv(product["peaks"], index=False)
     df_curves.to_csv(product["curves"], index=False)
     df_summary.to_csv(product["summary"], index=False)

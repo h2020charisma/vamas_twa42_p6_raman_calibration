@@ -2,13 +2,17 @@ from pathlib import Path
 import pandas as pd
 from ramanchada2.protocols.calibration.calibration_model import CalibrationModel
 from ramanchada2.protocols.calibration.serialization import export_cwa_x
-from ramanchada2.protocols.calibration.xcalibration import match_peaks, fit_peaks
+from ramanchada2.protocols.calibration.xcalibration import match_peaks, fit_peaks, exclude_reference_lines
 import ramanchada2.misc.constants as rc2const
 from ramanchada2.misc.utils.ramanshift_to_wavelength import shift_cm_1_to_abs_nm
 import matplotlib.pyplot as plt
 import traceback
-from utils import (find_peaks, plot_si_peak, get_config_units, 
-                   load_config, get_config_findkw, init_logging)
+from calibration_plots import plot_neon_calibration
+from figure_files import FigureFiles
+from plot_style import panel_figsize, COLORS
+from utils import (find_peaks, plot_si_peak, plot_fit, get_config_units, get_config_si_profile, get_si_window,
+                   load_config, get_config_findkw, get_config_prominence_coeff, get_skip_reason, get_neon_exclude,
+                   units_tag, init_logging, toc_heading, average_spe)
 from matched_peaks_analysis import (
     analyze_peak_matching_quality,
     compare_before_after_calibration,
@@ -37,41 +41,12 @@ test_offset = 0
 # -
 
 
-logger = init_logging(Path(product["nb"]).parent , f"spectracal_{key}.log")
+logger = init_logging(Path(product["nb"]).parent , f"spectracal_{key}.log", roots=[config_root])
+figures = FigureFiles(product.get("figures"), key=key)
 
 def get_calibration_boundaries(model_ne):
     model = model_ne.model
     return (model.x.min(), model.x.max())
-
-
-def plot_calibration(model_ne, xmin_nm, xmax_nm, npoints=2000, ax=None):
-    try:
-        model = model_ne.model
-        x_range = np.linspace(xmin_nm, xmax_nm, npoints)
-        predicted_y = model(x_range)
-        diffs = np.diff(predicted_y)
-        is_nonmonotonic = diffs < 0  # True where decreasing     
-        nonmonotonic_count = np.count_nonzero(is_nonmonotonic)        
-        if np.any(is_nonmonotonic):
-            logger.debug(f"*** Number of non-monotonic points: {nonmonotonic_count} ****")
-
-        # Plot monotonic and non-monotonic segments
-        for i in range(len(x_range) - 1):
-            if is_nonmonotonic[i]:
-                continue
-            ax.plot(x_range[i:i+2], predicted_y[i:i+2], color='blue')
-        if nonmonotonic_count > 0:
-            for i in range(len(x_range) - 1):
-                if is_nonmonotonic[i]:
-                    ax.plot(x_range[i:i+2], predicted_y[i:i+2], color='red')            
-        # ax.scatter(x_range, predicted_y)
-        ax.set_ylabel("Wavelength/nm")
-        ax.set_xlabel("Wavelength/nm")
-        if nonmonotonic_count > 0:
-            ax.set_title(f"Number of non-monotonic points: {nonmonotonic_count} ")
-        ax.grid()
-    except Exception as err:
-        logger.error(err)
 
 
 def test_shift(spe):
@@ -107,12 +82,16 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
     matched_peaks = None
     for group_keys, op_data in grouped_df:
         _success = False
-        fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(15, 3)) 
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=panel_figsize(2, width=4.5), layout="constrained")
         laser_wl = int(group_keys[0])
         optical_path = group_keys[1]
 
         ax1.set_title(f"{key} {laser_wl}nm {optical_path}")
         
+        if (op_data["sample"] == neon_tag).sum() == 0:
+            logger.warning(f"{key} {laser_wl}nm {optical_path}: no {neon_tag} spectrum, not calibrated")
+            plt.close(fig)
+            continue
         # Check if a row with "sample" == "Neon" and "overexposed" == "HDR_MERGE" exists
         matching_row = op_data.loc[(op_data["sample"] == neon_tag) & (op_data["overexposed"] == "HDR_MERGE")]
         if not matching_row.empty:
@@ -124,7 +103,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         spe_neon = test_shift(spe_neon)
 
         try:
-            spe_sil = op_data.loc[op_data["sample"] == si_tag]["spectrum"].iloc[0]
+            spe_sil = average_spe(op_data, si_tag)
+            if spe_sil is None:
+                raise ValueError(f"{key} {laser_wl}nm {optical_path}: no {si_tag} spectrum")
         except Exception as err:
             logger.warning(err)
             continue
@@ -133,9 +114,9 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         spe_sil.plot(ax=ax2, label=si_tag)
         ax2.set_xlabel(_si_units)
 
+        si_window = get_si_window(_config, key, optical_path)  # the same in calibration_verify.py
         if _si_units == "cm-1":
-            spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=(520.45-100, 520.45+100))
-           
+            spe_sil = spe_sil.trim_axes(method='x-axis', boundaries=si_window)
 
         # remove pedestal
         spe_sil.y = spe_sil.y - np.min(spe_sil.y)
@@ -148,8 +129,13 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
         # False should be used for testing only . Fitting may take a while .
 
-        neon_wl = rc2const.NEON_WL[laser_wl]
-        logger.debug(neon_wl)
+        if laser_wl not in rc2const.NEON_WL:
+            logger.warning(f"{key} {optical_path}: no reference Ne lines for {laser_wl} nm, not calibrated")
+            continue
+        neon_exclude = get_neon_exclude(_config, key)
+        # the reference lines the model is derived from, also used to match the calibrated Ne spectrum
+        neon_wl = exclude_reference_lines(rc2const.NEON_WL[laser_wl], neon_exclude, "nm", laser_wl)
+        logger.debug(f"{key} {optical_path}: Ne lines left out {neon_exclude}")
         # these are reference Ne peaks
 
         try:
@@ -163,12 +149,13 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             calmodel1 = CalibrationModel(laser_wl)
             calmodel1.nonmonotonic = "drop"
             # create CalibrationModel class. it does not derive a curve at this moment!
-            calmodel1.prominence_coeff = 3
+            calmodel1.prominence_coeff = get_config_prominence_coeff(_config, key, "ne")
             find_kw["prominence"] = spe_neon.y_noise_MAD() * calmodel1.prominence_coeff
 
             model_neon1 = calmodel1.derive_model_curve(
                 spe=spe_neon,
-                ref=neon_wl,
+                ref=None,  # the Ne lines of ramanchada2 for this laser
+                exclude_lines=neon_exclude,
                 spe_units=_ne_units,
                 ref_units="nm",
                 find_kw=find_kw,
@@ -182,8 +169,6 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             # now derive_model_curve finds peaks, fits peaks, matches peaks and derives the calibration curve
             # and model_neon.process() could be applied to Si or other spectra
             logger.info(model_neon1.model)
-            model_neon1.model.plot(ax=ax3)
-            
             model_neon1.matched_peaks["sample"] = "Ne"
             model_neon1.matched_peaks["optical_path"] = optical_path
             model_neon1.matched_peaks["laser_wl"] = laser_wl
@@ -193,6 +178,13 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             else:
                 matched_peaks = pd.concat([matched_peaks, model_neon1.matched_peaks])
             plt.show()
+            try:
+                plot_neon_calibration(model_neon1, title=f"{key} {laser_wl}nm {optical_path}")
+                figures.save(plt.gcf(), "neon", "Wavenumber calibration with the neon lines",
+                             laser_wl=laser_wl, optical_path=optical_path)
+                plt.show()
+            except Exception as err:  # only a diagnostic figure, the calibration goes on
+                logger.exception(err)
             _success = True 
         except Exception:
             _success = False
@@ -200,13 +192,11 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
 
         if not _success:
             continue
-        ax1.grid()
-        ax2.grid()
 
         # The second step of the X calibration - Laser zeroing
 
         try:
-            fig, (ax, ax1) = plt.subplots(1, 2, figsize=(15, 3))
+            fig, ax = plt.subplots(figsize=panel_figsize(1, width=5.4), layout="constrained")
             find_kw = get_config_findkw(_config, key, "si")
             logger.debug(find_kw)
             # options for finding peaks    
@@ -221,7 +211,6 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             spe_sil_ne_calib.plot(ax=ax, label="Si [Ne calibrated only] len={}".
                                 format(len(spe_sil_ne_calib.x)), fmt='+-')
             ax.set_xlabel("Wavelength/nm")
-            ax.grid()
             #ay = ax.twiny()
             #ay.set_xlabel(_si_units)
             #spe_sil_resampled.plot(ax = ay, label="original", color="red")
@@ -250,20 +239,15 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
             #return self.fit_res.to_dataframe_peaks()
 
 
-            # ne_calib.plot(ax=ax1, label="Ne calib")
-            # spe_sil_ne_calib.plot(ax=ax1, label="Si")
-            plot_calibration(model_neon1, min(ne_calib.x), max(ne_calib.x), ax=ax1)
 
-
-            calmodel1.prominence_coeff = 3
+            calmodel1.prominence_coeff = get_config_prominence_coeff(_config, key, "si")
             # in case there are nans from the calibration curve extrapolation
             spe_sil_ne_calib = spe_sil_ne_calib.dropna()
             find_kw["prominence"] = (
                 spe_sil_ne_calib.y_noise_MAD() * calmodel1.prominence_coeff
             )
 
-            lo_nm = shift_cm_1_to_abs_nm(520.45-100, laser_wl)
-            hi_nm = shift_cm_1_to_abs_nm(520.45+100, laser_wl)
+            lo_nm, hi_nm = (shift_cm_1_to_abs_nm(shift, laser_wl) for shift in si_window)
             si_peak_nm_left, si_peak_nm_right = sorted([lo_nm, hi_nm])
             spe_sil_ne_calib = clip_nm_window(spe_sil_ne_calib, si_peak_nm_left, si_peak_nm_right )
 
@@ -276,12 +260,14 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                 fit_peaks_kw=fit_peaks_kw,
                 should_fit=True,
                 name="Si calibration",
-                profile="Pearson4"
-                # profile="Gaussian"
+                profile=get_config_si_profile(_config, key)
             )
-            ax.axvline(x=model_si.model, color='black', linestyle='--', linewidth=2, label="Peak found {:.3f} nm".format(model_si.model))
+            ax.axvline(x=model_si.model, color=COLORS["reference"], linestyle='--', linewidth=1.0, label="Peak found {:.3f} nm".format(model_si.model))
             logger.info(model_si)
-            model_si.fit_res.plot(ax=ax, label="fitres",  linestyle='--')
+            plot_fit(model_si.fit_res, ax, linestyle='--')
+            ax.legend()
+            figures.save(fig, "laser_zeroing", "Silicon peak used for the laser zeroing",
+                         laser_wl=laser_wl, optical_path=optical_path)
             # print("fit_res", model_si.fit_res)
             logger.debug(len(spe_sil_ne_calib.x))
             display(model_si.peaks)
@@ -312,51 +298,50 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
                 traceback.print_exc()
 
             calmodel1.plot()
-        # let's check the Si peak with Pearson4 profile
-        si_peak = 520.45
+        # let's check the Si peak of the calibrated spectrum
         spe_sil_calibrated = calmodel1.apply_calibration_x(spe_sil, spe_units=_si_units)
         #has_nan = np.any(np.isnan(spe_sil_calibrated.x))
-        _w = 50
-        spe_test = spe_sil_calibrated.dropna().trim_axes(method='x-axis', boundaries=(si_peak-_w, si_peak+_w))
+        spe_test = spe_sil_calibrated.dropna().trim_axes(method='x-axis', boundaries=si_window)
         # print(spe_test.x, spe_test.y)
         fitres, cand = find_peaks(spe_test,
-                                profile="Pearson4",
+                                profile=get_config_si_profile(_config, key),
                                 find_kw=get_config_findkw(_config, key, "si"),
-                                vary_baseline=False)
+                                vary_baseline=False,
+                                prominence_coeff=get_config_prominence_coeff(_config, key, "si"))
         if len(fitres) > 0:
             plot_si_peak(spe_sil, spe_test, fitres)
+            figures.save(plt.gcf(), "silicon", "Silicon before and after the wavenumber calibration",
+                         laser_wl=laser_wl, optical_path=optical_path)
 
-        tags = [neon_tag, si_tag, pst_tag, apap_tag, calcite_tag]
+        # not neon: it may be in nm, its calibration is in the figure of the matched lines
+        tags = [si_tag, pst_tag, apap_tag, calcite_tag]
 
 
         # Calculate subplot grid dimensions
         n_plots = len(tags)
-        n_cols = min(3, n_plots)  # Maximum 3 columns
+        n_cols = min(2, n_plots)  # Maximum 2 columns
         n_rows = int(np.ceil(n_plots / n_cols))
 
-        fig, axes = plt.subplots(n_rows, n_cols, figsize=(6*n_cols, 4*n_rows))
+        fig, axes = plt.subplots(n_rows, n_cols, figsize=(3.6*n_cols, 3.0*n_rows), layout="constrained")
 
         # Flatten axes array for easy iteration
         axes = np.array(axes).flatten()
 
         for idx, (ax, tag) in enumerate(zip(axes[:n_plots], tags)):
             try:
-                spe_match = op_data.loc[op_data["sample"] == tag, "spectrum"]
-                if spe_match.empty:
+                spe = average_spe(op_data, tag)
+                if spe is None:
                     continue
-                spe = spe_match.iloc[0]
                 spe = test_shift(spe)
                 spe.y = spe.y - np.min(spe.y)
-                spe_units=get_config_units(_config, key, 
-                                                    tag="si" if tag in ["S0B","S0N"] else "ne" if tag in ["Neon"] else tag.lower())
+                spe_units = get_config_units(_config, key, tag=units_tag(_config, tag, neon_tag))
                 spe_cal = calmodel1.apply_calibration_x(
                     spe, spe_units=spe_units)
                 if spe_units == "pixel":
                     spe.plot(label=f"{tag} [{spe_units}]", ax=ax.twinx())
                 else:
                     spe.plot(label=tag, ax=ax)
-                spe_cal.plot(label=f"calibrated {tag}", ax=ax, linestyle='--', color="orange")
-                ax.grid()
+                spe_cal.plot(label=f"calibrated {tag}", ax=ax, linestyle='--', color=COLORS["calibrated"])
                 ax.legend()
                 ax.set_title(tag)
             except Exception as err:
@@ -367,7 +352,8 @@ def main(df, _config, _ne_units, _si_units, test_offset=0):
         for idx in range(n_plots, len(axes)):
             axes[idx].set_visible(False)
 
-        plt.tight_layout()
+        figures.save(fig, "samples_x", "Samples before and after the wavenumber calibration",
+                     laser_wl=laser_wl, optical_path=optical_path)
         plt.show()
     matched_peaks["key"] = key
     matched_peaks["match_mode"] = match_mode
@@ -379,27 +365,35 @@ Path(product["calmodels"]).mkdir(parents=True, exist_ok=True)
 
 try:
     df = pd.read_hdf(upstream["spectraframe_*"][f"spectraframe_{key}"]["h5"], key="templates_read")
-    _config = load_config(os.path.join(config_root, config_templates))
+    _config = load_config(os.path.join(config_root, config_templates), si_tag)
     _ne_units = get_config_units(_config, key, tag="neon")
     _si_units = get_config_units(_config, key, tag="si")
-    main(df, _config, _ne_units, _si_units, test_offset)
+    _skip = get_skip_reason(_config, key)
+    if _skip:
+        toc_heading(f"Not calibrated: {_skip}", "h2")
+        logger.warning(f"{key}: calibration skipped, {_skip}")
+        # empty products, so that the later tasks can run
+        pd.DataFrame(columns=["spe", "reference", "sample", "optical_path", "laser_wl", "before_after",
+                              "key", "match_mode"]).to_csv(product["matched_peaks"], index=False)
+    else:
+        main(df, _config, _ne_units, _si_units, test_offset)
 except Exception as err:
     traceback.print_exc()
 
 try:
     matched_peaks = pd.read_csv(product["matched_peaks"])
-    # Run analyses
-
-    summary = analyze_peak_matching_quality(matched_peaks)
-    display(summary)
-    comparison = compare_before_after_calibration(matched_peaks)
-    display(comparison)
-    systematic_analysis = analyze_systematic_vs_random_errors(matched_peaks)
-    display(systematic_analysis)
-    # Visualize
-    fig = plot_calibration_analysis(
-        matched_peaks,
-        output_path=os.path.join(Path(product["nb"]).parent, 'calibration_analysis_comprehensive.png'))
-    plt.show()    
+    if not matched_peaks.empty:
+        # Run analyses
+        summary = analyze_peak_matching_quality(matched_peaks)
+        display(summary)
+        comparison = compare_before_after_calibration(matched_peaks)
+        display(comparison)
+        systematic_analysis = analyze_systematic_vs_random_errors(matched_peaks)
+        display(systematic_analysis)
+        # Visualize
+        fig = plot_calibration_analysis(
+            matched_peaks,
+            output_path=os.path.join(Path(product["nb"]).parent, 'calibration_analysis_comprehensive.png'))
+        plt.show()
 except Exception as err:
     traceback.print_exc()

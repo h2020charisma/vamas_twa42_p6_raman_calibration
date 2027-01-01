@@ -10,6 +10,8 @@ import os
 
 import numpy as np
 
+from utils import average_spe
+
 
 def calmodel_filename(key, laser_wl, optical_path):
     """Match the existing ``calmodel_{laser_wl}_{optical_path}.pkl`` naming convention
@@ -100,10 +102,7 @@ def select_neon_spectrum(op_data, neon_tag):
 
 
 def select_silicon_spectrum(op_data, si_tag):
-    matching = op_data.loc[op_data["sample"] == si_tag]
-    if matching.empty:
-        return None
-    return matching["spectrum"].iloc[0]
+    return average_spe(op_data, si_tag)
 
 
 MANIFEST_COLUMNS = (

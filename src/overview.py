@@ -8,10 +8,9 @@ import json
 from utils import (
     toc, toc_anchor, toc_entry, toc_link, toc_heading, toc_collapsible
     )
-from utils import read_template, get_config_excludecols, parse_numeric_value
+from utils import read_template, get_config_excludecols, get_skip_reason, load_spectrum, parse_numeric_value, table_for_excel
 import traceback
 import pandas as pd
-from ramanchada2.spectrum import Spectrum
 
 
 # + tags=["parameters"]
@@ -55,6 +54,10 @@ for index, (_entry, data) in enumerate(templates.items()):
     if data.get("subfolders") is not None:
         toc_entry("subfolders", data)
     toc_entry("notes", data)
+    skipped = get_skip_reason(_config, _entry, "all")
+    if skipped:
+        toc_heading(f"Skipped: {skipped}", "h4")
+        continue
 
     _path_excel = os.path.join(config_root, data["template"])
     df = read_template(_path_excel,
@@ -156,7 +159,7 @@ all_df = pd.concat(all_dfs, ignore_index=True)
 for idx, row in all_df.iterrows():
     try:
         if resolution and not row["sample"].startswith("T"):
-            spe = Spectrum.from_local_file(row["file_name"])
+            spe = load_spectrum(row["file_name"])
             all_df.at[idx, "status"] = "OK"
             all_df.at[idx, "resolution"] = len(spe.x)
             all_df.at[idx, "x_min"] = min(spe.x)
@@ -173,7 +176,7 @@ summary_counts = (
 )
 display(summary_counts)
 
-all_df.to_excel(product["data"], index=False)
+table_for_excel(all_df, config_root).to_excel(product["data"], index=False)
 
 
 with pd.ExcelWriter(

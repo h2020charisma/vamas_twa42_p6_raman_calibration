@@ -63,6 +63,15 @@ light source, per ASTM E2911.
 5. **Calibrated Raman-shift x-axis** — final adjustment from calcite + PST peak
    positions.
 
+> **In the P6 pipeline** steps 1–4 and the y-axis correction (§7) are implemented. Of step 5 the verification is
+> implemented: the laser-zeroed axis is applied to calcite and PST and their peak positions are compared with the reference
+> values. The axis is not changed with the result, so both samples stay independent of the calibration. The spline of §6.1 is replaced
+> by a polynomial (`polyinverse`), see [`xcalibration.md`](xcalibration.md).
+>
+> **Line at 811.85 nm of Table 5:** with 785 nm excitation most P6 instruments do not resolve it from the
+> argon line at 811.53 nm, which is present in their neon spectra. See
+> [`xcalibration.md`](xcalibration.md#neon-lines-that-are-not-resolved-neon_exclude).
+
 ## Data-quality requirements (§5.3 — useful as truth constraints)
 
 - **SNR ≥ 8** (ideally > 100), computed (S−B)/N.

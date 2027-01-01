@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block name %}Reports and files{% endblock %}
+{% block content %}
+<h1>Reports and files</h1>
+<h2>All instruments</h2>
+<ul>{% for name, path in reports %}<li><a href="{{ path }}">{{ name }}</a></li>{% endfor %}</ul>
+<h2>Tables</h2>
+<ul>{% for name, path in tables %}<li><a href="{{ path }}" download>{{ name }}</a></li>{% endfor %}</ul>
+<h2>Reports of each participant</h2>
+<table>
+{% for key, files in instruments %}
+<tr><th><a href="instruments/{{ key }}.html">{{ key }}</a></th><td>{% for f in files %}<a href="reports/{{ key }}/{{ f }}">{{ f.split('.')[0] }}</a> {% else %}none{% endfor %}</td></tr>
+{% endfor %}
+</table>
+<p>The calibration files are on the page of each participant.</p>
+{% endblock %}

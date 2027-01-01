@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "macros.html" import figure, state %}
+{% block name %}{{ pair.twinned_key }} {{ pair.optical_path_twin }}{% endblock %}
+{% block content %}
+<h1>{{ pair.twinned_key }} {{ pair.optical_path_twin }} twinned to {{ pair.reference_key }} {{ pair.optical_path_ref }}, {{ pair.laser_wl | clean }} nm</h1>
+<nav class="paths">{% for m in modes %}<a href="#{{ m.mode }}">{{ m.heading }}</a> {% endfor %}</nav>
+{% for m in modes %}
+{% set r = m.row %}
+<section id="{{ m.mode }}">
+<h2>{{ m.heading[0] | upper }}{{ m.heading[1:] }} {{ state(r.verdict) }}</h2>
+{% if r.Q_HI_mean | clean %}<p>{{ r.verdict }}: the mean Q_HI of {{ r.n_powers_fit | clean }} laser powers is {{ r.Q_HI_mean | clean }}, {{ "above" if r.verdict == "PASS" else "not above" }} 0.9 (<a href="{{ root }}index.html">what this means</a>).</p>{% endif %}
+{% if r.reason | clean %}<p>{{ r.reason | clean }}</p>{% endif %}
+{% if r.notes | clean %}<p>Notes: {{ r.notes | clean }}</p>{% endif %}
+{% if r.CF | clean %}
+<div class="facts"><table>
+{% for name, value in [("Correction factor (CF)", r.CF), ("Mean Q_HI", r.Q_HI_mean), ("Lowest Q_HI", r.Q_HI_min), ("Laser powers", r.n_powers_fit), ("Slope, reference", r.slope_ref), ("Slope, twinned", r.slope_twin), ("R², reference", r.r2_ref), ("R², twinned", r.r2_twin), ("Reference band / cm⁻¹", r.rrb_cm1), ("Intensity standard, reference", r.ycal_ref), ("Intensity standard, twinned", r.ycal_twin)] if value | clean %}
+<tr><th>{{ name }}</th><td>{{ value | clean }}</td></tr>
+{% endfor %}
+</table></div>
+{% endif %}
+{% for f in m.figures %}{{ figure(f, root) }}{% endfor %}
+{% for heading, table in m.tables %}
+<h3>{{ heading }}</h3>
+<div class="scroll"><table><thead><tr>{% for c in table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+<tbody>{% for values in table.values.tolist() %}<tr>{% for v in values %}<td>{{ v | clean }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+{% endfor %}
+</section>
+{% endfor %}
+{% endblock %}

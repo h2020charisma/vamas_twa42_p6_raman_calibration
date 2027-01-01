@@ -28,6 +28,15 @@ cd src && uv run ploomber build --dry-run
 cd src && uv run ploomber task spectraframe_P6_0101     # run one task
 ```
 
+- **Run the pipeline as it is, as a ploomber job** through `uv`, from `src/`, with the user's `env.yaml` and
+  its configured output folder. No stray scripts, no temporary env files, no temporary or extra output
+  folders.
+- **Do not run the whole pipeline unless asked; it takes hours.** For one participant run only its tasks:
+  `uv run ploomber build --partially spectracal_P6_0602 --skip-upstream`, the same for `spectraframe_`
+  (first), `spectracaly_` and `spectrares_`. For a faster test add `--env--fit_ne_peaks False` (no Ne peak
+  fitting; results go to their own `processed_False_*` folder).
+- Before running it for a new participant, add the participant to `config_pipeline.json` (in
+  `config_root`) and to `dataset_key` / `calibration_key` in `env.yaml`.
 - Ploomber commands must be run **from the `src/` directory** (that's where `pipeline.yaml` and
   `env.yaml` live).
 - Testing/linting is aspirational: `CONTRIBUTING.md` documents `pytest`, `black`, `flake8`,
@@ -37,7 +46,10 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
 ## Repository layout
 
 - `src/pipeline.yaml` — the Ploomber DAG (source of truth for task wiring, products, params).
-  `src/pipeline.demo.yaml` is the reduced demo variant.
+  `src/pipeline.demo.yaml` is the reduced demo variant; `src/pipeline.twinning.yaml` is the
+  CWA 18134 twinning (`twinning` with grid: `xy`, `x`), run after `pipeline.yaml`, whose calibration it only reads.
+  `src/pipeline.release.yaml`, run after both, makes the site of all results and copies it to the
+  release folder (`release_enable`).
 - `src/env.yaml` / `src/env_example.yaml` — pipeline config: participant keys, tags, paths, options.
   `env.yaml` is machine-specific; **do not commit real local paths** — `env_example.yaml` shows the
   template with `CHANGEIT` placeholders.
@@ -49,7 +61,14 @@ cd src && uv run ploomber task spectraframe_P6_0101     # run one task
   - `spectraframe_resolution.py` → spectral distribution / pixel / spectral resolution curves
   - `calibration_verify.py` → cross-provider comparison, QA reports (grid: `x`, `xy`)
   - `calibration_analysis.py`, `matched_peaks_analysis.py` → post-hoc analysis
-  - `spectraframe_tips.py`, `qmatch.py`, `release.py` → twinning, matching QC, release copy
+  - `spectraframe_tips.py` → TiPS quick-look listing of loaded TiPS rows
+  - `twinning.py`, `twinning_utils.py` → CWA 18134 twinning (CF + Q_HI per
+    reference/twinned pair, with `ramanchada2.protocols.twinning.TwinningComponent`)
+  - `qmatch.py`, `release.py` → matching QC, copy of the site to `release_folder/site`
+  - `release_check.py`, `release_inputs.py` → find and check the products of the other two pipelines for `pipeline.release.yaml`
+  - `results_site.py`, `twinning_site.py`, `site_builder.py`, `site_templates/` → all results as one self-contained folder of static
+    pages (`processed_*/site`, `processed_*/twinning/site`); copies the products of the other tasks, calculates and draws nothing
+  - `figure_files.py` → figures of a task saved as files with an index `figures.csv` (product `figures`)
 - `src/utils.py` — shared helpers (template/config loading, plotting, TOC/HTML report helpers).
 - `src/matchpeaks.py`, `src/qmatch.py`, `src/deepcal.py` — peak-matching / interpolation algorithms.
 - `src/config_pipeline_example.json` — the `config_templates` JSON (per-participant template paths,

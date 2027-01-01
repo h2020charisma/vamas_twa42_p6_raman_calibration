@@ -1,0 +1,12 @@
+{% macro figure(item, root) %}
+{% if item.folded %}
+<details><summary>{{ item.caption }}</summary>
+{% endif %}
+<figure{% if item.get('size') %} class="{{ item.size }}"{% endif %}><a href="{{ root }}{{ item.path }}"><img src="{{ root }}{{ item.path }}" alt="{{ item.caption }}" loading="lazy"></a>
+<figcaption>{% if not item.folded %}<strong>{{ item.caption }}.</strong> {% endif %}{{ item.text }}</figcaption>
+</figure>
+{% if item.folded %}
+</details>
+{% endif %}
+{% endmacro %}
+{% macro state(value) %}<span class="state" data-state="{{ value | clean }}">{{ value | clean }}</span>{% endmacro %}

@@ -3,7 +3,7 @@ import os
 import numpy as np
 from ramanchada2.spectrum import Spectrum
 from utils import (
-    load_config
+    load_config, read_witec_spectrum
 )
 
 # + tags=["parameters"]
@@ -106,47 +106,6 @@ def find_info_file(data_file):
         )
 
     return info_file
-
-
-def read_witec_spectrum(data_file):
-    """
-    Read WITec ASCII spectrum export.
-    """
-
-    lines = Path(data_file).read_text(
-        encoding="utf-8",
-        errors="ignore"
-    ).splitlines()
-
-    start = None
-
-    for i, line in enumerate(lines):
-        if line.strip() == "[Data]":
-            start = i + 3
-            break
-
-    if start is None:
-        raise ValueError(
-            f"No [Data] section in {data_file}"
-        )
-
-    x = []
-    y = []
-
-    for line in lines[start:]:
-
-        parts = line.split()
-
-        if len(parts) >= 2:
-
-            try:
-                x.append(float(parts[0]))
-                y.append(float(parts[1]))
-
-            except ValueError:
-                pass
-
-    return np.asarray(x), np.asarray(y)
 
 
 def convert_witec_to_cha(data_file):

@@ -8,7 +8,18 @@
             },
             "units" : {
                 "neon" : "nm"
-            }
+            },
+            "intensity_units" : "cps",
+            "find_kw" : {
+                "pst" : {"wlen" : 200, "width" : 1}
+            },
+            "prominence_coeff" : {
+                "ne" : 30,
+                "si" : 30,
+                "pst" : 10,
+                "cal" : 10
+            },
+            "max_match_distance" : 10
 
 		},
 		"06": {

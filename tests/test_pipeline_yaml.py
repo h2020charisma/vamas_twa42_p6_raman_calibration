@@ -3,9 +3,15 @@ docs/nexus_export_plan.md."""
 from pathlib import Path
 
 import re
+import sys
+
 import yaml
 
 PIPELINE_YAML = Path(__file__).resolve().parents[1] / "src" / "pipeline.yaml"
+sys.path.insert(0, str(PIPELINE_YAML.parent))
+
+import release_inputs  # noqa: E402
+
 PIPELINE_DEMO_YAML = Path(__file__).resolve().parents[1] / "src" / "pipeline.demo.yaml"
 
 
@@ -33,20 +39,13 @@ def test_spectranexus_task_exists_with_expected_upstream():
     assert "manifest" in task["product"]
 
 
-def test_release_runs_after_spectranexus():
-    tasks = _load_tasks()
-    release = next((t for t in tasks if t.get("source") == "release.py"), None)
-    assert release is not None, "release.py task missing from pipeline.yaml"
-    assert "spectranexus_*" in release["upstream"]
-
-
-def test_release_runs_after_slides():
-    """The deck must exist before release copies it, or the release folder
-    silently ships without a presentation."""
-    tasks = _load_tasks()
-    release = next((t for t in tasks if t.get("source") == "release.py"), None)
-    assert release is not None
-    assert "slides" in release["upstream"]
+def test_release_copies_the_site():
+    """The site must be made after the NeXus files and the slides, or it silently ships without them."""
+    tasks = yaml.safe_load((PIPELINE_YAML.parent / "pipeline.release.yaml").read_text(encoding="utf-8"))["tasks"]
+    assert _find(tasks, "release")["upstream"] == ["results_site"]
+    assert set(_find(tasks, "results_site")["upstream"]) == {"release_check", "twinning_site"}
+    assert {"spectranexus_*", "slides"} <= set(release_inputs.CALIBRATION)
+    assert not any(t["source"] in ("release.py", "results_site.py") for t in _load_tasks())
 
 
 def test_pipeline_yaml_is_valid_yaml():
@@ -159,3 +158,18 @@ def test_no_task_param_is_an_absolute_machine_path():
                 if re.search(r"[A-Za-z]:[\\/]", str(value)):
                     offenders.append(f"{path.name}:{task.get('name')}.{name}")
     assert offenders == []
+
+
+def test_the_sample_tags_come_from_env_yaml():
+    """A tag typed in a task would ignore a change in env.yaml."""
+    expected = {
+        "spectraframe_load.py": {"neon_tag": "ne_tag"},
+        "resolution_compare.py": {"neon_tag": "ne_tag"},
+        "spectraframe_tips.py": {"tips_tag": "tips_tag", "ti_tag": "ti_tag"},
+        "participants_status.py": {"neon_tag": "ne_tag", **{tag: tag for tag in (
+            "si_tag", "pst_tag", "apap_tag", "calcite_tag", "tips_tag", "ti_tag")}},
+    }
+    tasks = {task["source"]: task for task in _load_tasks()}
+    for source, tags in expected.items():
+        for name, key in tags.items():
+            assert tasks[source]["params"][name] == "{{" + key + "}}", (source, name)

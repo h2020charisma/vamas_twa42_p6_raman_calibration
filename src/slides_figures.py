@@ -485,13 +485,8 @@ def worked_example_figure(spe_neon, spe_neon_cal, calmodel, spe_sil,
     calibration), so the numbers that go with the plot are shown next to it
     rather than left implicit.
 
-    Panel 1 (neon) is labelled "intensity" rather than a specific unit: an
-    HDR-merged spectrum is in counts/ms (ramanchada2's
-    `hdr_from_multi_exposure` divides each source exposure's y by its own
-    integration time before merging), not raw counts, and which one a given
-    configuration has varies - "intensity" avoids asserting a unit that does
-    not hold for every worked example. Panel 3 (silicon) is not usually
-    HDR-merged in practice and keeps the more specific "counts" label.
+    Merged spectra (`utils.merge_repeats`) have the counts of the longest
+    exposure.
 
     Every argument may be None; the corresponding panel is then annotated as
     unavailable instead of the figure failing, because the deck must still build

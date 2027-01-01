@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "macros.html" import state %}
+{% block name %}Pairs{% endblock %}
+{% block content %}
+<h1>Twinned pairs of instruments</h1>
+<p>The correction factor (CF) brings the intensities of the twinned instrument to those of the reference. The numbers are for x and y calibrated spectra, as CWA 18134 requires; the column "only x" is for comparison. Select a pair for its figures.</p>
+<h2>What the result means</h2>
+<p>For each laser power, Q_HI = 1 − |A<sub>R</sub> − A<sub>T</sub>| / A<sub>R</sub>, where A<sub>R</sub> is the area under the whole spectrum of the reference and A<sub>T</sub> that of the twinned instrument multiplied by the CF, both after the baseline removal (CWA 18134, Formula 4). 1 is ideal; it is negative if the areas differ by more than the area of the reference.</p>
+<dl>
+<dt>PASS</dt><dd>The mean Q_HI of all laser powers is above 0.9, which CWA 18134 calls "a very good harmonization".</dd>
+<dt>FAIL</dt><dd>The pair was twinned, but the mean Q_HI is 0.9 or less. CWA 18134 sets no limit for a failure; this one is a choice of this analysis, so 0.85 and −4 are both FAIL. See the number.</dd>
+<dt>not_twinable</dt><dd>The CF could not be calculated, for example because the reference band could not be fitted.</dd>
+<dt>skipped</dt><dd>The data are not sufficient, see the reason.</dd>
+</dl>
+<p>{% for name, path in files %}<a href="{{ path }}">{{ name }}</a>{{ "" if loop.last else "; " }}{% endfor %}</p>
+<form id="filter">
+<label>Laser <select name="laser"><option value="">all</option>{% for x in lasers %}<option value="{{ x }}">{{ x }} nm</option>{% endfor %}</select></label>
+<label>Result <select name="state"><option value="">all</option>{% for x in states %}<option>{{ x }}</option>{% endfor %}</select></label>
+<label>Search <input name="text" type="search" placeholder="participant, reason, note"></label>
+<output></output>
+</form>
+<div class="scroll">
+<table class="sortable">
+<thead><tr><th>Twinned</th><th>Reference</th><th>Laser / nm</th><th>Result</th><th>Mean Q_HI</th><th>Lowest Q_HI</th><th>Mean Q_HI, only x</th><th>CF</th><th>R², twinned</th><th>Laser powers</th><th>Reason or notes</th></tr></thead>
+<tbody>
+{% for r in rows %}
+{% set name = r.twinned_key ~ " " ~ (r.optical_path_twin | clean) %}
+<tr{% if loop.changed(r.twinned_key) %} id="{{ r.twinned_key }}"{% endif %} data-laser="{{ r.laser_wl | clean }}" data-state="{{ r.verdict | clean }}">
+<td data-sort="{{ loop.index }}">{% if r.page %}<a href="{{ r.page }}">{{ name }}</a>{% else %}{{ name }}{% endif %}</td>
+<td>{{ r.reference_key | clean }} {{ r.optical_path_ref | clean }}</td><td>{{ r.laser_wl | clean }}</td><td>{{ state(r.verdict) }}</td>
+<td>{{ r.Q_HI_mean | clean }}</td><td>{{ r.Q_HI_min | clean }}</td><td>{{ r.Q_HI_x | clean }}</td><td>{{ r.CF | clean }}</td><td>{{ r.r2_twin | clean }}</td><td>{{ r.n_powers_fit | clean }}</td>
+<td class="wide">{{ r.reason | clean }} {{ r.notes | clean }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+{% endblock %}
